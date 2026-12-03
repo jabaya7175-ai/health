@@ -162,7 +162,7 @@ function viewHome() {
   <div class="rings">
     <a class="ring" href="#trends">${ring(m?.sleep_performance_pct / 100, 'var(--blue)', m ? fmt(m.sleep_performance_pct) + '%' : '—', 'Sleep')}<span>SLEEP ›</span></a>
     ${m?.source === 'garmin'
-      ? `<a class="ring" href="#trends">${ring(m.body_battery_high / 100, recColor(m.body_battery_high), fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
+      ? `<a class="ring" href="#trends">${ring(m.body_battery_high / 100, 'var(--accent)', fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
          <a class="ring" href="#trends">${ring(m.steps / st.steps_target, 'var(--amber)', m.steps != null ? (m.steps / 1000).toFixed(1) + 'k' : '—', 'Steps')}<span>STEPS ›</span></a>`
       : `<a class="ring" href="#trends">${ring(m?.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
          <a class="ring" href="#trends">${ring(m?.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>`}
