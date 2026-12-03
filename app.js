@@ -125,6 +125,7 @@ function line(series, { h = 90, lo, hi, colors = ['var(--accent)', 'var(--blue)'
     return `<polyline points="${pts}" fill="none" stroke="${colors[k]}" stroke-width="2.2" vector-effect="non-scaling-stroke"/>`;
   }).join('')}</svg>`;
 }
+const battColor = (v) => (v >= 60 ? 'var(--accent)' : v >= 30 ? 'var(--amber)' : '#E5484D');
 const recColor = (v) => (v >= 67 ? 'var(--accent)' : v < 34 ? '#E5484D' : v < 60 ? 'var(--amber)' : '#5B6670');
 
 // ---------- views ----------
@@ -162,7 +163,7 @@ function viewHome() {
   <div class="rings">
     <a class="ring" href="#trends">${ring(m?.sleep_performance_pct / 100, 'var(--blue)', m ? fmt(m.sleep_performance_pct) + '%' : '—', 'Sleep')}<span>SLEEP ›</span></a>
     ${m?.source === 'garmin'
-      ? `<a class="ring" href="#trends">${ring(m.body_battery_high / 100, 'var(--accent)', fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
+      ? `<a class="ring" href="#trends">${ring(m.body_battery_high / 100, battColor(m.body_battery_high), fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
          <a class="ring" href="#trends">${ring(m.steps / st.steps_target, 'var(--amber)', m.steps != null ? (m.steps / 1000).toFixed(1) + 'k' : '—', 'Steps')}<span>STEPS ›</span></a>`
       : `<a class="ring" href="#trends">${ring(m?.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
          <a class="ring" href="#trends">${ring(m?.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>`}
