@@ -1,4 +1,4 @@
-import { install } from './features.js?v=14';
+import { install } from './features.js?v=15';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -420,6 +420,7 @@ function viewSettings() {
     <label for="whoop-file">Whoop export</label><input id="whoop-file" type="file" accept=".zip,.csv" multiple>
     <p id="import-status" class="small muted" role="status"></p>
   </div>
+  <div class="card"><div class="eyebrow">Change password</div>${pwForm('New password (at least 8 characters)')}</div>
   <div class="card"><div class="small muted">Signed in as ${esc(S.user?.email)}</div><button class="btn ghost block" id="signout" style="margin-top:10px">Sign out</button></div>`;
 }
 
@@ -564,7 +565,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=14');
+    const { importWhoop } = await import('./importer.js?v=15');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
@@ -582,6 +583,31 @@ async function authSubmit(mode) {
 }
 $('#auth-form').addEventListener('submit', (e) => { e.preventDefault(); authSubmit('in'); });
 $('#signup').addEventListener('click', () => authSubmit('up'));
+// Forgotten password: Supabase emails a link that opens this app with a one-time recovery session.
+$('#forgot').addEventListener('click', async () => {
+  const email = $('#email').value.trim(), msg = $('#auth-msg');
+  if (!email) { msg.textContent = 'Type your email above first, then tap Forgot password.'; return; }
+  msg.textContent = 'Sending…';
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  msg.textContent = error ? error.message : 'If that email has an account, a reset link is on its way. Open it on this device.';
+});
+const pwForm = (label) => `<form id="pw-form"><label for="new-pw">${label}</label><input id="new-pw" name="pw" type="password" autocomplete="new-password" minlength="8" required><label for="new-pw2">Repeat it</label><input id="new-pw2" name="pw2" type="password" autocomplete="new-password" minlength="8" required><p id="pw-msg" class="small muted" role="status"></p><button class="btn primary block" style="margin-top:8px">Save new password</button></form>`;
+function openRecovery() {
+  $('#sheet').hidden = false; $('#sheet-title').textContent = 'Set a new password';
+  $('#sheet-body').innerHTML = pwForm('New password (at least 8 characters)');
+}
+document.addEventListener('submit', async (ev) => {
+  if (ev.target.id !== 'pw-form') return;
+  ev.preventDefault();
+  const f = ev.target, msg = f.querySelector('#pw-msg'), a = f.pw.value, b = f.pw2.value;
+  if (a.length < 8) { msg.textContent = 'Use at least 8 characters.'; return; }
+  if (a !== b) { msg.textContent = 'The two entries do not match.'; return; }
+  msg.textContent = 'Saving…';
+  const { error } = await sb.auth.updateUser({ password: a });
+  if (error) { msg.textContent = error.message; return; }
+  f.reset(); msg.textContent = 'Password changed.'; toast('Password changed');
+  if (!$('#sheet').hidden && $('#sheet-title').textContent === 'Set a new password') closeSheet();
+});
 
 async function start(session) {
   S.user = session?.user || null;
@@ -597,6 +623,7 @@ async function start(session) {
 }
 let started; // undefined until the first auth event, so a signed-out first load still shows the sign-in form
 sb.auth.onAuthStateChange((evt, session) => {
+  if (evt === 'PASSWORD_RECOVERY') setTimeout(openRecovery, 300);
   const id = session?.user?.id || null;
   if (id === started && evt !== 'SIGNED_OUT') return;
   started = id; start(session);

@@ -12,7 +12,7 @@
 <title>Health</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=14">
+<link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
 <div id="app">
@@ -27,6 +27,7 @@
         <input id="password" type="password" autocomplete="current-password" minlength="8" required>
         <button class="btn primary" type="submit" id="signin">Sign in</button>
         <button class="btn ghost" type="button" id="signup">Create account (first time only)</button>
+        <button class="btn ghost" type="button" id="forgot" style="border:0;color:var(--muted);font-weight:400">Forgot password?</button>
         <p id="auth-msg" class="muted small" role="status"></p>
       </form>
     </div>
@@ -52,6 +53,6 @@
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
-<script type="module" src="app.js?v=14"></script>
+<script type="module" src="app.js?v=15"></script>
 </body>
 </html>
