@@ -525,7 +525,7 @@ async function start(session) {
     if (!last || Date.now() - last > 30 * 60 * 1000) garminSync(7, true);
   } catch (e) { $('#view').innerHTML = `<div class="card">Could not load data: ${esc(e.message)}</div>`; }
 }
-let started = null;
+let started; // undefined until the first auth event, so a signed-out first load still shows the sign-in form
 sb.auth.onAuthStateChange((evt, session) => {
   const id = session?.user?.id || null;
   if (id === started && evt !== 'SIGNED_OUT') return;
