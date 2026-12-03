@@ -42,7 +42,8 @@ export function mapWhoop({ cycles, sleeps, workouts, journal }) {
   for (const s of sleeps) {
     if (String(s['Nap']).toLowerCase() !== 'true') continue;
     const d = day(s['Sleep onset']);
-    naps[d] = naps[d] || { n: 0, m: 0 };
+    naps[d] = naps[d] || { n: 0, m: 0, list: [] };
+    naps[d].list.push({ start: String(s['Sleep onset']).slice(0, 19), min: Math.round(num(s['Asleep duration (min)']) || 0) });
     naps[d].n += 1; naps[d].m += num(s['Asleep duration (min)']) || 0;
   }
   const byDate = {};
@@ -64,7 +65,7 @@ export function mapWhoop({ cycles, sleeps, workouts, journal }) {
       sleep_performance_pct: num(c['Sleep performance %']), sleep_efficiency_pct: num(c['Sleep efficiency %']),
       sleep_consistency_pct: num(c['Sleep consistency %']), sleep_need_min: num(c['Sleep need (min)']),
       sleep_debt_min: num(c['Sleep debt (min)']), cycle_start: ts(c['Cycle start time']),
-      nap_count: naps[d]?.n || 0, nap_min: naps[d]?.m || 0,
+      nap_count: naps[d]?.n || 0, nap_min: naps[d]?.m || 0, naps: naps[d]?.list?.length ? naps[d].list.sort((a, b) => a.start.localeCompare(b.start)) : null,
     };
     if (!byDate[d] || (row.asleep_min || 0) > (byDate[d].asleep_min || 0)) byDate[d] = row;
   }
