@@ -1,3 +1,4 @@
+import { install } from './features.js?v=6';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -70,6 +71,7 @@ async function loadAll() {
   S.settings = settings.data;
   if (!S.settings) { const r = await sb.from('settings').insert({}).select().single(); S.settings = r.data; }
   Object.assign(S, { daily, workouts, habits, entries: entries.data });
+  if (ctx.loadExtra) await ctx.loadExtra();
 }
 
 // ---------- data views ----------
@@ -442,6 +444,8 @@ async function garminSync(days = 7, quiet = true) {
 
 // ---------- routing & events ----------
 const VIEWS = { home: viewHome, health: viewHealth, trends: viewTrends, history: viewHistory, settings: viewSettings };
+const ctx = { S, sb, $, esc, fmt, mean, addDays, todayStr, ymd, entryDay, entriesOn, countCat, catOf, metricsFor, bpEntries, line, bars, donut, VIEWS, render, toast, insertEntry };
+install(ctx);
 function render() {
   const tab = (location.hash.slice(1) || 'home');
   const v = VIEWS[tab] ? tab : 'home';
