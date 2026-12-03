@@ -80,13 +80,16 @@ Deno.serve(async (req) => {
     for (const r of asList(await get("daily", `/usersummary-service/v2/dailysummaries?startDate=${s}&endDate=${e}`))) {
       const d = dateOf(r); if (!d) continue; raw.push({ kind: "daily", date: d, payload: r });
       const x = row(d);
-      x.steps = pick(r, ["totalSteps", "steps"]);
-      x.rhr_bpm = pick(r, ["restingHeartRate", "restingHeartRateInBeatsPerMinute", "restingHR"]);
-      x.stress_avg = pick(r, ["averageStressLevel", "avgStressLevel", "averageStress"]);
-      x.body_battery_high = pick(r, ["highestValue", "bodyBatteryHighestValue", "maxBodyBattery", "highest"]);
-      x.body_battery_low = pick(r, ["lowestValue", "bodyBatteryLowestValue", "minBodyBattery", "lowest"]);
-      x.energy_kcal = pick(r, ["totalKilocalories", "totalCalories", "total"]);
-      x.spo2_pct = pick(r, ["averageSpO2", "averageSpo2", "avgSpo2", "averageValue"]);
+      // Field paths confirmed against real Personal API responses (Dec 2026).
+      const g = (path: string) => { let v: unknown = r; for (const k of path.split(".")) v = (v as Record<string, unknown> | null)?.[k]; return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null; };
+      x.steps = g("movement.steps.value") ?? pick(r, ["totalSteps"]);
+      x.rhr_bpm = g("heartRate.restingValue") ?? pick(r, ["restingHeartRate"]);
+      x.stress_avg = g("stress.avgLevel") ?? pick(r, ["averageStressLevel"]);
+      x.body_battery_high = g("bodyBattery.maxValue");
+      x.body_battery_low = g("bodyBattery.minValue");
+      x.energy_kcal = g("calories.burnedTotal") ?? pick(r, ["totalKilocalories"]);
+      x.spo2_pct = g("pulseOx.avgValue") ?? g("pulseOx.averageValue");
+      x.resp_rate = g("respiration.avgValue");
     }
   }
   // 3. sleep
@@ -103,7 +106,7 @@ Deno.serve(async (req) => {
       x.asleep_min = total ?? ([x.deep_min, x.light_min, x.rem_min].every((v) => v != null) ? (x.deep_min as number) + (x.light_min as number) + (x.rem_min as number) : null);
       const scores = (r as { sleepScores?: { overall?: { value?: number } } }).sleepScores;
       x.sleep_performance_pct = scores?.overall?.value ?? pick(r, ["overallSleepScore", "sleepScore"]);
-      x.resp_rate = pick(r, ["averageRespirationValue", "avgSleepRespirationValue", "averageRespiration"]);
+      x.resp_rate = pick(r, ["averageRespirationValue", "avgSleepRespirationValue", "averageRespiration"]) ?? x.resp_rate ?? null;
       x.sleep_onset = localTs(r.sleepStartTimestampLocal ?? r.startTimeLocal);
       x.wake_time = localTs(r.sleepEndTimestampLocal ?? r.endTimeLocal);
     }
@@ -132,7 +135,7 @@ Deno.serve(async (req) => {
   for (const a of acts) { const st = localTs(a.startTimeLocal); if (st) raw.push({ kind: "activity", date: st.slice(0, 10) + "", payload: a }); }
 
   // 6. save (RLS: rows land under the signed-in owner)
-  const rows = Object.values(day);
+  const rows = Object.values(day).filter((x) => Object.entries(x).some(([k, v]) => k !== "date" && k !== "source" && v != null));
   const errs: string[] = [];
   if (rows.length) { const { error } = await sb.from("daily_metrics").upsert(rows, { onConflict: "owner,date,source" }); if (error) errs.push("daily_metrics: " + error.message); }
   if (workouts.length) { const { error } = await sb.from("workouts").upsert(workouts, { onConflict: "owner,source,started_at" }); if (error) errs.push("workouts: " + error.message); }
