@@ -1,4 +1,4 @@
-import { install } from './features.js?v=8';
+import { install } from './features.js?v=9';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -131,6 +131,13 @@ const battColor = (v) => (v >= 60 ? 'var(--accent)' : v >= 30 ? 'var(--amber)' :
 const recColor = (v) => (v >= 67 ? 'var(--accent)' : v < 34 ? '#E5484D' : v < 60 ? 'var(--amber)' : '#5B6670');
 
 // ---------- views ----------
+// Strain estimate for Garmin days, on Whoop's 0-21 scale. Garmin has no strain score, so this maps
+// active calories through a curve fitted to 288 of his Whoop days (typical miss 1.6 points on Whoop's own data).
+function garminStrain(m, d) {
+  if (m?.active_kcal == null) return null;
+  const now = new Date(), frac = d === todayStr() ? (now.getHours() * 60 + now.getMinutes()) / 1440 : 1;
+  return 21 * (1 - Math.exp(-(+m.active_kcal + 300 * frac) / 1350));
+}
 function viewHome() {
   const d = addDays(todayStr(), S.dayOffset), m = metricsFor(d), latest = latestMetrics(), st = S.settings;
   const label = S.dayOffset === 0 ? 'TODAY' : S.dayOffset === -1 ? 'YESTERDAY' : new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase();
@@ -166,7 +173,7 @@ function viewHome() {
     <a class="ring" href="#trends">${ring(m?.sleep_performance_pct / 100, 'var(--blue)', m ? fmt(m.sleep_performance_pct) + '%' : '—', 'Sleep')}<span>SLEEP ›</span></a>
     ${m?.source === 'garmin'
       ? `<a class="ring" href="#trends">${ring(m.body_battery_high / 100, battColor(m.body_battery_high), fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
-         <a class="ring" href="#trends">${ring(m.steps / st.steps_target, 'var(--amber)', m.steps != null ? (m.steps / 1000).toFixed(1) + 'k' : '—', 'Steps')}<span>STEPS ›</span></a>`
+         <a class="ring" href="#trends">${ring(garminStrain(m, d) / 21, 'var(--amber)', garminStrain(m, d) != null ? garminStrain(m, d).toFixed(1) : '—', 'Estimated strain')}<span>STRAIN ›</span></a>`
       : `<a class="ring" href="#trends">${ring(m?.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
          <a class="ring" href="#trends">${ring(m?.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>`}
   </div>
