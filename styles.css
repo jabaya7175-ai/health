@@ -66,3 +66,12 @@ svg text{font-family:Inter,sans-serif}
 .act .mid{flex:1}.act .end{text-align:right;white-space:nowrap}
 .daystats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;border-top:1px solid var(--line);padding-top:12px;margin-top:2px}
 .daystats .num{font-size:16px;font-weight:600}
+.rings-hold{margin-top:8px}
+.rings{--s:96px;margin-top:0}
+.ring svg{width:var(--s);height:var(--s)}
+.ring .rv{display:none;font-family:var(--mono);font-size:12px;font-weight:600}
+.rings.pinned{position:fixed;top:0;left:0;right:0;z-index:4;margin:0 auto;max-width:520px;padding:calc(6px + env(safe-area-inset-top)) 16px 8px;background:rgba(11,13,16,.96);border-bottom:1px solid var(--line)}
+.rings.compact .ring{flex-direction:row;justify-content:center;gap:6px}
+.rings.compact .ring svg text{display:none}
+.rings.compact .ring .rv{display:inline}
+.rings.compact .ring span{font-size:10px;letter-spacing:.06em}

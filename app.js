@@ -1,4 +1,4 @@
-import { install } from './features.js?v=9';
+import { install } from './features.js?v=10';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -93,7 +93,7 @@ function ring(pct, color, label, sub) {
   return `<svg width="96" height="96" viewBox="0 0 100 100" role="img" aria-label="${esc(sub)}">
     <circle cx="50" cy="50" r="42" fill="none" stroke="#1F262D" stroke-width="8"/>
     ${v > 0 ? `<circle cx="50" cy="50" r="42" fill="none" stroke="${color}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(C * v).toFixed(0)} ${C.toFixed(0)}" transform="rotate(-90 50 50)"/>` : ''}
-    <text x="50" y="57" text-anchor="middle" fill="#E8ECEF" font-family="JetBrains Mono, monospace" font-size="20" font-weight="600">${esc(label)}</text></svg>`;
+    <text x="50" y="57" text-anchor="middle" fill="#E8ECEF" font-family="JetBrains Mono, monospace" font-size="20" font-weight="600">${esc(label)}</text></svg><b class="rv">${esc(label)}</b>`;
 }
 function donut(frac, center, color = 'var(--accent)') {
   const C = 2 * Math.PI * 30, v = Math.max(0, Math.min(1, frac || 0));
@@ -169,14 +169,14 @@ function viewHome() {
     <div class="daynav"><button data-day="-1" aria-label="Previous day">‹</button><span class="d">${esc(label)}</span><button data-day="1" aria-label="Next day" ${S.dayOffset >= 0 ? 'disabled' : ''}>›</button></div>
     <div class="row" style="gap:0"><span class="small muted">${syncLabel()}</span><a href="#settings" class="icon-btn" aria-label="Settings" style="display:flex;align-items:center;justify-content:center;text-decoration:none">⚙︎</a></div>
   </div>
-  <div class="rings">
+  <div class="rings-hold"><div class="rings" id="rings">
     <a class="ring" href="#trends">${ring(m?.sleep_performance_pct / 100, 'var(--blue)', m ? fmt(m.sleep_performance_pct) + '%' : '—', 'Sleep')}<span>SLEEP ›</span></a>
     ${m?.source === 'garmin'
       ? `<a class="ring" href="#trends">${ring(m.body_battery_high / 100, battColor(m.body_battery_high), fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
          <a class="ring" href="#trends">${ring(garminStrain(m, d) / 21, 'var(--amber)', garminStrain(m, d) != null ? garminStrain(m, d).toFixed(1) : '—', 'Estimated strain')}<span>STRAIN ›</span></a>`
       : `<a class="ring" href="#trends">${ring(m?.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
          <a class="ring" href="#trends">${ring(m?.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>`}
-  </div>
+  </div></div>
   ${myDay(d, m, wkts, es)}
   <div class="card"><div class="h2">${S.dayOffset === 0 ? greet() : 'Summary'}</div><div class="soft" style="margin-top:4px">${brief.map(esc).join(' ')}</div></div>
 
@@ -502,8 +502,21 @@ function render() {
   const v = VIEWS[tab] ? tab : 'home';
   try { $('#view').innerHTML = VIEWS[v](); } catch (err) { console.error(err); $('#view').innerHTML = `<div class="card">Something went wrong drawing this screen: ${esc(err.message)}</div>`; }
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === v));
+  pinRings();
 }
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+// Home rings: once they reach the top they pin there and shrink over the next 90px of scroll.
+function pinRings() {
+  const r = $('#rings'); if (!r) return;
+  const hold = r.parentElement, top = hold.getBoundingClientRect().top;
+  if (!hold.style.height) hold.style.height = hold.offsetHeight + 'px';
+  const k = Math.max(0, Math.min(1, -top / 90));
+  r.classList.toggle('pinned', top <= 0);
+  r.classList.toggle('compact', k > 0.55);
+  r.style.setProperty('--s', (96 - 68 * k).toFixed(1) + 'px');
+}
+window.addEventListener('scroll', pinRings, { passive: true });
+window.addEventListener('resize', () => { const r = $('#rings'); if (r) r.parentElement.style.height = ''; pinRings(); });
 
 document.addEventListener('click', async (ev) => {
   const t = ev.target.closest('button, a'); if (!t) return;
