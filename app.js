@@ -1,4 +1,4 @@
-import { install } from './features.js?v=16';
+import { install } from './features.js?v=17';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -491,6 +491,7 @@ async function garminSync(days = 7, quiet = true) {
     const msg = `Garmin: ${data.days} days, ${data.workouts} workouts.` + (bad.length ? ` Problems: ${bad.join(', ')}` : '') + (data.errors?.length ? ` ${data.errors.join('; ')}` : '');
     if (st) st.textContent = msg; else if (!quiet || bad.length) toast(msg);
   } catch (e) {
+    S.syncFailAt = Date.now();
     if (st) st.textContent = 'Sync failed: ' + e.message; else if (!quiet) toast('Garmin sync failed: ' + e.message);
   } finally { S.syncing = false; if (!$('#sync-status')) render(); }
 }
@@ -565,7 +566,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=16');
+    const { importWhoop } = await import('./importer.js?v=17');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
@@ -634,6 +635,7 @@ setInterval(() => {
   if (document.visibilityState !== 'visible' || !S.user || !S.settings) return;
   const last = S.settings.last_garmin_sync ? new Date(S.settings.last_garmin_sync).getTime() : 0;
   if (document.activeElement?.closest?.('#view input, #view textarea')) return; // don't redraw the screen under his typing
+  if (S.syncFailAt && Date.now() - S.syncFailAt < 10 * 60 * 1000) return; // Garmin just failed: leave it alone for 10 minutes
   if (Date.now() - last >= SYNC_EVERY - 5000) garminSync(2, true);
 }, 60 * 1000);
 document.addEventListener('visibilitychange', () => {

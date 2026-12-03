@@ -55,11 +55,48 @@ Deno.serve(async (req) => {
   const end = ymd(new Date()), start = addDays(end, -(days - 1));
   const report: Record<string, string> = {};
 
-  // 1. key -> 24h bearer token (returned as plain text)
-  const tr = await fetch(`${GARMIN}/personalapitoken-service/personal-api/personal-api-key/token`, { method: "POST", headers: { Authorization: `ApiKey ${apiKey}` } });
-  if (!tr.ok) return json({ error: `Garmin token request failed (HTTP ${tr.status}). Check the key is current.` }, 502);
-  const token = (await tr.text()).trim().replace(/^"|"$/g, "");
-  const H = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+  // 1. Access token. Garmin's tokens last 24 hours, so one is kept (server-side only) and reused instead of
+  //    asking for a new one on every sync. After a failure the function waits before asking Garmin again.
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const { data: saved } = await admin.from("garmin_auth").select("*").eq("owner", u.user.id).maybeSingle();
+  const now = Date.now();
+  const WAIT_MIN = 10;
+  async function freshToken(): Promise<{ token?: string; error?: string }> {
+    const tr = await fetch(`${GARMIN}/personalapitoken-service/personal-api/personal-api-key/token`, { method: "POST", headers: { Authorization: `ApiKey ${apiKey}` } });
+    const body = (await tr.text()).trim();
+    if (!tr.ok) {
+      const hint = tr.status === 401 || tr.status === 403 ? "Garmin rejected the API key; it may have been replaced or revoked."
+        : tr.status === 429 ? "Garmin says too many requests."
+        : tr.status >= 500 ? "Garmin's server failed; this is on Garmin's side, not the key." : "";
+      const msg = `Garmin token request failed (HTTP ${tr.status}). ${hint} ${body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 160)}`.trim();
+      await admin.from("garmin_auth").upsert({ owner: u.user.id, token: null, token_expires: null, last_fail: new Date().toISOString(), last_fail_msg: msg, updated_at: new Date().toISOString() });
+      return { error: msg };
+    }
+    const t = body.replace(/^"|"$/g, "");
+    let exp = now + 23 * 3600 * 1000;
+    try { const p = JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); if (p.exp) exp = p.exp * 1000; } catch { /* not a readable JWT: assume 23 hours */ }
+    await admin.from("garmin_auth").upsert({ owner: u.user.id, token: t, token_expires: new Date(exp).toISOString(), last_fail: null, last_fail_msg: null, updated_at: new Date().toISOString() });
+    return { token: t };
+  }
+  let token: string | undefined = saved?.token && saved.token_expires && new Date(saved.token_expires).getTime() - now > 10 * 60 * 1000 ? saved.token : undefined;
+  if (!token) {
+    const since = saved?.last_fail ? (now - new Date(saved.last_fail).getTime()) / 60000 : Infinity;
+    if (since < WAIT_MIN) return json({ error: `${saved.last_fail_msg} Waiting ${Math.ceil(WAIT_MIN - since)} more min before asking Garmin again.`, waiting: true }, 429);
+    const r = await freshToken();
+    if (!r.token) return json({ error: r.error }, 502);
+    token = r.token;
+  }
+  let H = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+  // A kept token Garmin no longer accepts: swap it for a new one once.
+  {
+    const probe = await fetch(`${GARMIN}/usersummary-service/v2/dailysummaries?startDate=${end}&endDate=${end}`, { headers: H });
+    await probe.body?.cancel();
+    if (probe.status === 401 || probe.status === 403) {
+      const r = await freshToken();
+      if (!r.token) return json({ error: r.error }, 502);
+      H = { Authorization: `Bearer ${r.token}`, Accept: "application/json" };
+    }
+  }
 
   async function get(kind: string, path: string) {
     const r = await fetch(GARMIN + path, { headers: H });
