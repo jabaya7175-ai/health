@@ -114,6 +114,15 @@ Deno.serve(async (req) => {
       x.resp_rate = pick(r, ["averageRespirationValue", "avgSleepRespirationValue", "averageRespiration"]) ?? x.resp_rate ?? null;
       x.sleep_onset = localTs(r.sleepStartTimestampLocal ?? r.startTimeLocal);
       x.wake_time = localTs(r.sleepEndTimestampLocal ?? r.endTimeLocal);
+      // naps Garmin detected that day: GMT start plus the offset in minutes gives local time
+      const naps = (Array.isArray(r.dailyNapDTOS) ? r.dailyNapDTOS as Record<string, unknown>[] : []).map((n) => {
+        const g = Date.parse(String(n.napStartTimestampGMT ?? "") + "Z"), sec = Number(n.napTimeSec);
+        if (!Number.isFinite(g) || !Number.isFinite(sec)) return null;
+        return { start: new Date(g + (Number(n.napStartTimeOffset) || 0) * 60000).toISOString().slice(0, 19).replace("T", " "), min: Math.round(sec / 60) };
+      }).filter(Boolean) as { start: string; min: number }[];
+      x.naps = naps.length ? naps : null;
+      x.nap_count = naps.length;
+      x.nap_min = naps.reduce((s, n) => s + n.min, 0);
     }
   }
   // 4. HRV (path dates; up to a year per call)

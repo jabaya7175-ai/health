@@ -1,4 +1,4 @@
-import { install } from './features.js?v=7';
+import { install } from './features.js?v=8';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -234,6 +234,10 @@ function myDay(d, m, wkts, es) {
     const on = m.sleep_onset && localDate(m.sleep_onset), wk = m.wake_time && localDate(m.wake_time);
     rows += row(glyph('sleep'), 'var(--blue)', 'Sleep', [m.sleep_performance_pct != null ? `score ${fmt(m.sleep_performance_pct)}` : '', m.deep_min != null ? `deep ${hm(m.deep_min)}` : '', m.rem_min != null ? `REM ${hm(m.rem_min)}` : ''].filter(Boolean).join(' · '), hm(m.asleep_min), on && wk ? `${clock(on)} – ${clock(wk)}` : '');
   }
+  for (const n of m?.naps || []) {
+    const on = localDate(n.start);
+    rows += row(glyph('sleep'), 'var(--blue)', 'Nap', `detected by ${cap(m.source)}`, hm(n.min), `${clock(on)} – ${clock(new Date(on.getTime() + n.min * 60000))}`);
+  }
   for (const a of acts) {
     const end = a.min ? new Date(a.start.getTime() + a.min * 60000) : null;
     rows += row(glyph('move'), 'var(--accent)', a.name, a.sub, a.min ? hm(a.min) : '—', end ? `${clock(a.start)} – ${clock(end)}` : clock(a.start), a.id ? `<button class="del" data-del="${a.id}" aria-label="Delete ${esc(a.name)}">×</button>` : '');
@@ -262,6 +266,7 @@ function timeline(d, m, wkts, es) {
     const end = wk.getHours() + wk.getMinutes() / 60;
     segs += `<rect x="${X(start)}" y="12" width="${Math.max(2, X(end) - X(start))}" height="16" rx="4" fill="var(--blue)"/>`;
   }
+  for (const n of m?.naps || []) { const on = localDate(n.start), h = on.getHours() + on.getMinutes() / 60; segs += `<rect x="${X(h)}" y="12" width="${Math.max(3, X(n.min / 60))}" height="16" rx="2" fill="var(--blue)" opacity=".7"/>`; }
   for (const a of dayActivities(d, wkts, es)) { const h = a.start.getHours() + a.start.getMinutes() / 60; segs += `<rect x="${X(h)}" y="12" width="${Math.max(3, Math.min(W - X(h), X((a.min || 10) / 60)))}" height="16" rx="2" fill="var(--accent)"/>`; }
   for (const e of es.filter((x) => x.kind !== 'activity')) { const t = new Date(e.logged_at); const h = t.getHours() + t.getMinutes() / 60; const c = catOf(e.item); segs += `<circle cx="${X(h)}" cy="38" r="3.5" fill="${c === 'alcohol' ? 'var(--amber)' : c === 'caffeine' ? 'var(--coffee)' : c === 'water' ? 'var(--blue)' : '#B9C2CA'}"/>`; }
   const now = d === todayStr() ? (() => { const t = new Date(); return `<line x1="${X(t.getHours() + t.getMinutes() / 60)}" y1="4" x2="${X(t.getHours() + t.getMinutes() / 60)}" y2="44" stroke="#E8ECEF" stroke-width="2"/>`; })() : '';
