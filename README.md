@@ -8,4 +8,5 @@ Personal Whoop-style health app: a static PWA backed by Supabase (project `healt
 - **Install on iPhone:** open the site in Safari › Share › Add to Home Screen.
 
 Phase 1 screens: Home, Health, Trends, History, Settings, Log sheet.
-Next: Garmin sync (needs personal API key), Claude coach, BP estimate (after 30 cuff readings), labs, food photos, challenge, Sunday report.
+Garmin: edge function `garmin-sync` (key in Supabase secret GARMIN_API_KEY) syncs 7 days on open; raw responses kept in `garmin_raw`.
+Next: Claude coach, BP estimate (after 30 cuff readings), labs, food photos, challenge, Sunday report.

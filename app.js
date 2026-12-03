@@ -75,9 +75,9 @@ async function loadAll() {
 // ---------- data views ----------
 const metricsFor = (d) => S.daily.filter((r) => r.date === d).sort((a, b) => (a.source === 'garmin' ? -1 : 1))[0];
 const latestMetrics = () => S.daily[S.daily.length - 1];
-function baseline(field, d, days = 30) {
+function baseline(field, d, days = 30, source) {
   const from = addDays(d, -days);
-  const xs = S.daily.filter((r) => r.date < d && r.date >= from).map((r) => r[field]);
+  const xs = S.daily.filter((r) => r.date < d && r.date >= from && (!source || r.source === source)).map((r) => r[field]);
   return { m: mean(xs), s: sd(xs), n: xs.filter((v) => v != null).length };
 }
 const entriesOn = (d) => S.entries.filter((e) => entryDay(e) === d);
@@ -142,8 +142,9 @@ function viewHome() {
   // brief: plain rules until the coach arrives
   let brief = [];
   if (m) {
-    const bh = baseline('hrv_ms', d);
-    if (m.hrv_ms && bh.m) { const p = Math.round(((m.hrv_ms - bh.m) / bh.m) * 100); brief.push(p <= -10 ? `HRV is ${-p}% under your 30-day baseline. Keep today easy.` : p >= 10 ? `HRV is ${p}% above baseline. Good day to push.` : 'HRV is at your baseline.'); }
+    const bh = baseline('hrv_ms', d, 30, m.source);
+    if (bh.n < 14) brief.push(`Building your ${cap(m.source)} baseline: ${bh.n} of 14 nights.`);
+    else if (m.hrv_ms && bh.m) { const p = Math.round(((m.hrv_ms - bh.m) / bh.m) * 100); brief.push(p <= -10 ? `HRV is ${-p}% under your 30-day baseline. Keep today easy.` : p >= 10 ? `HRV is ${p}% above baseline. Good day to push.` : 'HRV is at your baseline.'); }
     if (m.asleep_min != null && m.asleep_min < 390) brief.push(`Only ${hm(m.asleep_min)} asleep; aim for bed before 1 am tonight.`);
   } else brief.push(latest ? `No band data for this day yet. Latest is ${new Date(latest.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })} (${cap(latest.source)}).` : 'No band data yet. Import your Whoop history in Settings.');
   const kLeft = st.kcal_target - kcal, pLeft = st.protein_target_g - prot;
@@ -156,12 +157,15 @@ function viewHome() {
   return `
   <div class="topbar">
     <div class="daynav"><button data-day="-1" aria-label="Previous day">‹</button><span class="d">${esc(label)}</span><button data-day="1" aria-label="Next day" ${S.dayOffset >= 0 ? 'disabled' : ''}>›</button></div>
-    <a href="#settings" class="icon-btn" aria-label="Settings" style="display:flex;align-items:center;justify-content:center;text-decoration:none">⚙︎</a>
+    <div class="row" style="gap:0"><span class="small muted">${syncLabel()}</span><a href="#settings" class="icon-btn" aria-label="Settings" style="display:flex;align-items:center;justify-content:center;text-decoration:none">⚙︎</a></div>
   </div>
   <div class="rings">
     <a class="ring" href="#trends">${ring(m?.sleep_performance_pct / 100, 'var(--blue)', m ? fmt(m.sleep_performance_pct) + '%' : '—', 'Sleep')}<span>SLEEP ›</span></a>
-    <a class="ring" href="#trends">${ring(m?.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
-    <a class="ring" href="#trends">${ring(m?.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>
+    ${m?.source === 'garmin'
+      ? `<a class="ring" href="#trends">${ring(m.body_battery_high / 100, recColor(m.body_battery_high), fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
+         <a class="ring" href="#trends">${ring(m.steps / st.steps_target, 'var(--amber)', m.steps != null ? (m.steps / 1000).toFixed(1) + 'k' : '—', 'Steps')}<span>STEPS ›</span></a>`
+      : `<a class="ring" href="#trends">${ring(m?.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
+         <a class="ring" href="#trends">${ring(m?.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>`}
   </div>
   <div class="card"><div class="h2">${S.dayOffset === 0 ? greet() : 'Summary'}</div><div class="soft" style="margin-top:4px">${brief.map(esc).join(' ')}</div></div>
 
@@ -227,7 +231,7 @@ function viewHealth() {
   const m = latestMetrics();
   const vit = [['RESP', 'resp_rate', 1, ''], ['SPO₂', 'spo2_pct', 0, '%'], ['RHR', 'rhr_bpm', 0, ''], ['HRV', 'hrv_ms', 0, ''], ['TEMP', 'skin_temp_c', 1, '°']];
   const cells = vit.map(([k, f, dp, u]) => {
-    const b = m ? baseline(f, m.date) : { m: null }; const v = m?.[f];
+    const b = m ? baseline(f, m.date, 30, m.source) : { m: null }; const v = m?.[f];
     let dot = '';
     if (v != null && b.m != null && b.s) { const lo = b.m - 2 * b.s, hi = b.m + 2 * b.s; const pos = Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100)); dot = `<div class="range"><div class="band" style="left:25%;width:50%"></div><div class="dot" style="left:${pos}%;background:${pos < 25 || pos > 75 ? 'var(--amber)' : 'var(--accent)'}"></div></div>`; }
     return `<div style="text-align:center"><div class="small muted">${k}</div><div class="num" style="font-size:16px;margin-top:6px">${fmt(v, dp)}${u}</div>${dot}</div>`;
@@ -285,7 +289,7 @@ function viewTrends() {
   <div class="topbar"><div class="h1">Trends</div><div class="seg">${[7, 30, 90].map((k) => `<button data-trend="${k}" class="${k === n ? 'on' : ''}">${k}D</button>`).join('')}</div></div>
   <a class="card" href="#history" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit;border:1px solid var(--accent-d)"><span>Whoop history <span class="small muted">· ${S.daily.filter((r) => r.source === 'whoop').length} nights</span></span><span style="color:var(--accent)">›</span></a>
   ${hasBand ? `
-  <div class="card"><div class="row eyebrow"><span>Recovery</span><span class="num">avg ${fmt(mean(md.map((r) => r?.recovery_pct)))}%</span></div>${bars(md.map((r) => r?.recovery_pct ?? null), days.map((_, i) => lab(i)), { max: 100, color: recColor })}</div>
+  <div class="card"><div class="row eyebrow"><span>Recovery / Body Battery</span><span class="num">avg ${fmt(mean(md.map((r) => r?.recovery_pct ?? r?.body_battery_high)))}</span></div>${bars(md.map((r) => r?.recovery_pct ?? r?.body_battery_high ?? null), days.map((_, i) => lab(i)), { max: 100, color: recColor })}</div>
   <div class="card"><div class="row eyebrow"><span>Overnight HRV</span><span class="num">avg ${fmt(mean(md.map((r) => r?.hrv_ms)))} ms</span></div>${bars(md.map((r) => r?.hrv_ms ?? null), days.map((_, i) => lab(i)))}</div>
   <div class="card"><div class="row eyebrow"><span>Sleep</span><span class="num">avg ${hm(mean(md.map((r) => r?.asleep_min)))}</span></div>${bars(md.map((r) => (r?.asleep_min != null ? r.asleep_min / 60 : null)), days.map((_, i) => lab(i)), { color: (v) => (v >= 7 ? 'var(--blue)' : '#5B6670'), fmtv: (v) => v.toFixed(1) })}</div>`
   : `<div class="card"><div class="empty">No band data in the last ${n} days. Garmin sync arrives in the next phase; your Whoop data is on the History screen.</div></div>`}
@@ -350,6 +354,12 @@ function viewSettings() {
     <button class="btn primary block" style="margin-top:14px">Save</button>
   </form>
   <div class="card">
+    <div class="eyebrow">Garmin</div>
+    <p class="soft small">Last sync: ${S.settings.last_garmin_sync ? esc(new Date(S.settings.last_garmin_sync).toLocaleString()) : 'never'}. The app syncs the last 7 days when you open it.</p>
+    <div class="grid2"><button class="btn primary" data-sync="7">Sync now</button><button class="btn ghost" data-sync="120">Backfill 120 days</button></div>
+    <p id="sync-status" class="small muted" role="status"></p>
+  </div>
+  <div class="card">
     <div class="eyebrow">Import Whoop history</div>
     <p class="soft small">In the Whoop app: More › App Settings › Data Export. Pick the .zip you receive (or its CSV files). Re-importing updates rows instead of duplicating them.</p>
     <label for="whoop-file">Whoop export</label><input id="whoop-file" type="file" accept=".zip,.csv" multiple>
@@ -408,6 +418,27 @@ async function quickLog(name) {
   if (e) toast(`${name} logged`, { label: 'Undo', run: () => deleteEntry(e.id) });
 }
 
+// ---------- garmin sync ----------
+function syncLabel() {
+  if (S.syncing) return 'Syncing…';
+  const t = S.settings?.last_garmin_sync; if (!t) return '';
+  return 'Synced ' + new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+async function garminSync(days = 7, quiet = true) {
+  if (S.syncing) return; S.syncing = true; if (!quiet) render();
+  const st = $('#sync-status'); if (st) st.textContent = `Syncing ${days} days…`;
+  try {
+    const { data, error } = await sb.functions.invoke('garmin-sync', { body: { days } });
+    if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch {} throw new Error(msg); }
+    await loadAll();
+    const bad = Object.entries(data.endpoints || {}).filter(([, v]) => !String(v).startsWith('HTTP 200')).map(([k, v]) => `${k} ${v}`);
+    const msg = `Garmin: ${data.days} days, ${data.workouts} workouts.` + (bad.length ? ` Problems: ${bad.join(', ')}` : '') + (data.errors?.length ? ` ${data.errors.join('; ')}` : '');
+    if (st) st.textContent = msg; else if (!quiet || bad.length) toast(msg);
+  } catch (e) {
+    if (st) st.textContent = 'Sync failed: ' + e.message; else if (!quiet) toast('Garmin sync failed: ' + e.message);
+  } finally { S.syncing = false; if (!$('#sync-status')) render(); }
+}
+
 // ---------- routing & events ----------
 const VIEWS = { home: viewHome, health: viewHealth, trends: viewTrends, history: viewHistory, settings: viewSettings };
 function render() {
@@ -428,6 +459,7 @@ document.addEventListener('click', async (ev) => {
   if (t.dataset.del) return deleteEntry(t.dataset.del);
   if (t.dataset.day) { S.dayOffset = Math.min(0, S.dayOffset + +t.dataset.day); return render(); }
   if (t.dataset.trend) { S.trendDays = +t.dataset.trend; return render(); }
+  if (t.dataset.sync) return garminSync(+t.dataset.sync, false);
   if (t.id === 'signout') { await sb.auth.signOut(); location.hash = ''; return; }
 });
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
@@ -487,12 +519,21 @@ async function start(session) {
   $('#auth').hidden = signedIn; $('#main').hidden = !signedIn; $('#tabs').hidden = !signedIn;
   if (!signedIn) return;
   $('#view').innerHTML = '<div class="card muted">Loading your data…</div>';
-  try { await loadAll(); render(); } catch (e) { $('#view').innerHTML = `<div class="card">Could not load data: ${esc(e.message)}</div>`; }
+  try {
+    await loadAll(); render();
+    const last = S.settings.last_garmin_sync ? new Date(S.settings.last_garmin_sync) : null;
+    if (!last || Date.now() - last > 30 * 60 * 1000) garminSync(7, true);
+  } catch (e) { $('#view').innerHTML = `<div class="card">Could not load data: ${esc(e.message)}</div>`; }
 }
 let started = null;
 sb.auth.onAuthStateChange((evt, session) => {
   const id = session?.user?.id || null;
   if (id === started && evt !== 'SIGNED_OUT') return;
   started = id; start(session);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !S.user || !S.settings) return;
+  const last = S.settings.last_garmin_sync ? new Date(S.settings.last_garmin_sync) : 0;
+  if (Date.now() - last > 30 * 60 * 1000) garminSync(7, true);
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

@@ -1,0 +1,145 @@
+// garmin-sync: pulls the signed-in owner's Garmin Personal API data into Supabase.
+// The Garmin key lives only in the function secret GARMIN_API_KEY (set in the
+// Supabase dashboard); it is never sent to the browser or stored in code.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2.45.4";
+
+const GARMIN = "https://personal.connectapi.garmin.com";
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (b: unknown, status = 200) =>
+  new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+const addDays = (s: string, n: number) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return ymd(d); };
+
+// Find the first numeric value under any of the given keys, searching nested objects.
+function pick(obj: unknown, keys: string[], depth = 0): number | null {
+  if (!obj || typeof obj !== "object" || depth > 4) return null;
+  const o = obj as Record<string, unknown>;
+  for (const k of keys) { const v = o[k]; if (typeof v === "number" && Number.isFinite(v) && v >= 0) return v; }
+  for (const v of Object.values(o)) { if (v && typeof v === "object" && !Array.isArray(v)) { const r = pick(v, keys, depth + 1); if (r != null) return r; } }
+  return null;
+}
+const asList = (b: unknown): Record<string, unknown>[] => {
+  if (Array.isArray(b)) return b as Record<string, unknown>[];
+  if (b && typeof b === "object") {
+    for (const k of ["data", "hrvSummaries", "dailySleepSummaries", "summaries", "activities", "items"]) {
+      const v = (b as Record<string, unknown>)[k]; if (Array.isArray(v)) return v as Record<string, unknown>[];
+    }
+  }
+  return [];
+};
+const dateOf = (r: Record<string, unknown>) => String(r.calendarDate ?? r.calendar_date ?? r.date ?? "").slice(0, 10);
+const localTs = (v: unknown) => {
+  if (typeof v === "number") return new Date(v).toISOString().slice(0, 19).replace("T", " "); // Garmin "local" epoch ms
+  if (typeof v === "string" && v) return v.slice(0, 19).replace("T", " ");
+  return null;
+};
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  const apiKey = Deno.env.get("GARMIN_API_KEY");
+  if (!apiKey) return json({ error: "GARMIN_API_KEY secret is not set in Supabase." }, 400);
+
+  const auth = req.headers.get("Authorization") ?? "";
+  const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
+  const { data: u } = await sb.auth.getUser();
+  if (!u?.user) return json({ error: "Not signed in." }, 401);
+
+  let days = 7;
+  try { const b = await req.json(); days = Math.min(365, Math.max(1, Number(b?.days) || 7)); } catch { /* default */ }
+  const end = ymd(new Date()), start = addDays(end, -(days - 1));
+  const report: Record<string, string> = {};
+
+  // 1. key -> 24h bearer token (returned as plain text)
+  const tr = await fetch(`${GARMIN}/personalapitoken-service/personal-api/personal-api-key/token`, { method: "POST", headers: { Authorization: `ApiKey ${apiKey}` } });
+  if (!tr.ok) return json({ error: `Garmin token request failed (HTTP ${tr.status}). Check the key is current.` }, 502);
+  const token = (await tr.text()).trim().replace(/^"|"$/g, "");
+  const H = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+
+  async function get(kind: string, path: string) {
+    const r = await fetch(GARMIN + path, { headers: H });
+    report[kind] = `HTTP ${r.status}`;
+    if (!r.ok) return null;
+    const txt = await r.text();
+    try { return JSON.parse(txt); } catch { report[kind] += " (not JSON)"; return null; }
+  }
+  // chunk a range into windows of at most `max` days
+  const windows = (max: number) => { const out: [string, string][] = []; let s = start; while (s <= end) { const e = addDays(s, max - 1) < end ? addDays(s, max - 1) : end; out.push([s, e]); s = addDays(e, 1); } return out; };
+
+  const day: Record<string, Record<string, unknown>> = {};
+  const raw: { kind: string; date: string; payload: unknown }[] = [];
+  const row = (d: string) => (day[d] ??= { date: d, source: "garmin" });
+
+  // 2. daily summaries (28-day windows): steps, resting HR, stress, body battery, calories, SpO2
+  for (const [s, e] of windows(28)) {
+    for (const r of asList(await get("daily", `/usersummary-service/v2/dailysummaries?startDate=${s}&endDate=${e}`))) {
+      const d = dateOf(r); if (!d) continue; raw.push({ kind: "daily", date: d, payload: r });
+      const x = row(d);
+      x.steps = pick(r, ["totalSteps", "steps"]);
+      x.rhr_bpm = pick(r, ["restingHeartRate", "restingHeartRateInBeatsPerMinute", "restingHR"]);
+      x.stress_avg = pick(r, ["averageStressLevel", "avgStressLevel", "averageStress"]);
+      x.body_battery_high = pick(r, ["highestValue", "bodyBatteryHighestValue", "maxBodyBattery", "highest"]);
+      x.body_battery_low = pick(r, ["lowestValue", "bodyBatteryLowestValue", "minBodyBattery", "lowest"]);
+      x.energy_kcal = pick(r, ["totalKilocalories", "totalCalories", "total"]);
+      x.spo2_pct = pick(r, ["averageSpO2", "averageSpo2", "avgSpo2", "averageValue"]);
+    }
+  }
+  // 3. sleep
+  for (const [s, e] of windows(28)) {
+    for (const r of asList(await get("sleep", `/sleep-service/sleep/dailySleepSummariesByDate?startDate=${s}&endDate=${e}`))) {
+      const d = dateOf(r); if (!d) continue; raw.push({ kind: "sleep", date: d, payload: r });
+      const x = row(d);
+      const sec = (k: string[]) => { const v = pick(r, k); return v == null ? null : Math.round(v / 60); };
+      x.deep_min = sec(["deepSleepSeconds", "deepSleepDurationInSeconds"]);
+      x.light_min = sec(["lightSleepSeconds", "lightSleepDurationInSeconds"]);
+      x.rem_min = sec(["remSleepSeconds", "remSleepInSeconds", "remSleepDurationInSeconds"]);
+      x.awake_min = sec(["awakeSleepSeconds", "awakeDurationInSeconds"]);
+      const total = sec(["sleepTimeSeconds", "durationInSeconds"]);
+      x.asleep_min = total ?? ([x.deep_min, x.light_min, x.rem_min].every((v) => v != null) ? (x.deep_min as number) + (x.light_min as number) + (x.rem_min as number) : null);
+      const scores = (r as { sleepScores?: { overall?: { value?: number } } }).sleepScores;
+      x.sleep_performance_pct = scores?.overall?.value ?? pick(r, ["overallSleepScore", "sleepScore"]);
+      x.resp_rate = pick(r, ["averageRespirationValue", "avgSleepRespirationValue", "averageRespiration"]);
+      x.sleep_onset = localTs(r.sleepStartTimestampLocal ?? r.startTimeLocal);
+      x.wake_time = localTs(r.sleepEndTimestampLocal ?? r.endTimeLocal);
+    }
+  }
+  // 4. HRV (path dates; up to a year per call)
+  for (const r of asList(await get("hrv", `/hrv-service/hrv/daily/${start}/${end}`))) {
+    const d = dateOf(r); if (!d) continue; raw.push({ kind: "hrv", date: d, payload: r });
+    row(d).hrv_ms = pick(r, ["lastNightAvg", "lastNightAverage", "weeklyAvg"]);
+  }
+  // 5. activities -> workouts
+  const acts = asList(await get("activities", `/activitylist-service/activities/search/activities?startDate=${start}&endDate=${end}&limit=200`));
+  const workouts = acts.map((a) => {
+    const t = (a.activityType as { typeKey?: string } | undefined)?.typeKey ?? String(a.activityName ?? "activity");
+    const z = (n: number) => { const v = pick(a, [`hrTimeInZone_${n}`]); const dur = pick(a, ["duration"]); return v != null && dur ? Math.round((v / dur) * 100) : null; };
+    const st = localTs(a.startTimeLocal);
+    const dur = pick(a, ["duration"]);
+    return st && {
+      source: "garmin", started_at: st,
+      activity: String(t).toLowerCase().replace(/\s+/g, "_"),
+      duration_min: dur != null ? Math.round(dur / 60) : null,
+      energy_kcal: pick(a, ["calories"]), avg_hr: pick(a, ["averageHR"]), max_hr: pick(a, ["maxHR"]),
+      strain: pick(a, ["activityTrainingLoad"]),
+      z1_pct: z(1), z2_pct: z(2), z3_pct: z(3), z4_pct: z(4), z5_pct: z(5),
+    };
+  }).filter(Boolean);
+  for (const a of acts) { const st = localTs(a.startTimeLocal); if (st) raw.push({ kind: "activity", date: st.slice(0, 10) + "", payload: a }); }
+
+  // 6. save (RLS: rows land under the signed-in owner)
+  const rows = Object.values(day);
+  const errs: string[] = [];
+  if (rows.length) { const { error } = await sb.from("daily_metrics").upsert(rows, { onConflict: "owner,date,source" }); if (error) errs.push("daily_metrics: " + error.message); }
+  if (workouts.length) { const { error } = await sb.from("workouts").upsert(workouts, { onConflict: "owner,source,started_at" }); if (error) errs.push("workouts: " + error.message); }
+  // raw: one row per kind+date (last wins)
+  const rawMap = new Map(raw.map((r) => [r.kind + r.date, r]));
+  if (rawMap.size) { const { error } = await sb.from("garmin_raw").upsert([...rawMap.values()].map((r) => ({ ...r, fetched_at: new Date().toISOString() })), { onConflict: "owner,kind,date" }); if (error) errs.push("garmin_raw: " + error.message); }
+  await sb.from("settings").update({ last_garmin_sync: new Date().toISOString() }).eq("owner", u.user.id);
+
+  return json({ range: [start, end], days: rows.length, workouts: workouts.length, endpoints: report, errors: errs });
+});
