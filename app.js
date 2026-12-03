@@ -1,4 +1,4 @@
-import { install } from './features.js?v=6';
+import { install } from './features.js?v=7';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -153,7 +153,7 @@ function viewHome() {
   const kLeft = st.kcal_target - kcal, pLeft = st.protein_target_g - prot;
   if (S.dayOffset === 0) brief.push(`${kLeft >= 0 ? `${Math.round(kLeft)} kcal` : `${Math.round(-kLeft)} kcal over`} and ${Math.max(0, Math.round(pLeft))} g protein left today.`);
 
-  const dayEntries = es.slice().reverse();
+  const logEntries = es.filter((e) => e.kind !== 'activity').reverse();
   const wkts = S.workouts.filter((w) => String(w.started_at).slice(0, 10) === d);
   const pills = (st.quick_items || Object.keys(QUICK)).map((q) => `<button class="pill" data-quick="${esc(q)}">${esc(q)}</button>`).join('');
 
@@ -170,6 +170,7 @@ function viewHome() {
       : `<a class="ring" href="#trends">${ring(m?.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
          <a class="ring" href="#trends">${ring(m?.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>`}
   </div>
+  ${myDay(d, m, wkts, es)}
   <div class="card"><div class="h2">${S.dayOffset === 0 ? greet() : 'Summary'}</div><div class="soft" style="margin-top:4px">${brief.map(esc).join(' ')}</div></div>
 
   <div class="grid2" style="margin-top:12px">
@@ -201,11 +202,10 @@ function viewHome() {
     <div class="pills" style="margin-top:12px">${pills}</div>
   </div>
 
-  <div class="row" style="margin-top:18px"><div class="h1">My Day</div></div>
+  <!--coach-->
+  <div class="row" style="margin-top:18px"><div class="h1">Logged</div><span class="small muted">${logEntries.length || ''}</span></div>
   <div class="card list">
-    ${timeline(d, m, wkts, es)}
-    ${wkts.map((w) => `<div class="item"><div><div>${esc(cap(w.activity))}</div><div class="small muted">${esc(String(w.started_at).slice(11, 16))} · ${fmt(w.duration_min)} min · ${w.source}</div></div><span class="num">${fmt(w.strain, 1)}</span></div>`).join('')}
-    ${dayEntries.map(entryRow).join('') || (wkts.length ? '' : '<div class="empty">Nothing logged yet. Tap + or a pill above.</div>')}
+    ${logEntries.map(entryRow).join('') || '<div class="empty">Nothing logged yet. Tap + or a pill above.</div>'}
   </div>`;
 }
 const cap = (s) => String(s).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -214,17 +214,56 @@ function entryRow(e) {
   const v = e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : e.kind === 'weight' ? `${fmt(e.weight_lb, 1)} lb` : e.kcal ? `${Math.round(e.kcal)} kcal` : (+e.amount > 1 ? `×${+e.amount}` : '');
   return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(timeOf(e.logged_at))} · ${esc(e.kind)}</div></div><div class="row"><span class="num small">${esc(v)}</span><button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button></div></div>`;
 }
+const clock = (t) => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const localDate = (v) => new Date(String(v).replace(' ', 'T').slice(0, 19));
+const ICON = {
+  sleep: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  move: '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
+};
+const glyph = (k) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[k]}</svg>`;
+function dayActivities(d, wkts, es) {
+  const out = wkts.map((w) => { const st = localDate(w.started_at); return { name: cap(String(w.activity).replace(/_v\d+$/, '')), start: st, min: +w.duration_min || null, sub: [w.avg_hr ? `${fmt(w.avg_hr)} bpm avg` : '', w.energy_kcal ? `${fmt(w.energy_kcal)} kcal` : '', w.strain ? `load ${fmt(w.strain, 1)}` : '', cap(w.source)].filter(Boolean).join(' · ') }; });
+  for (const e of es.filter((x) => x.kind === 'activity')) out.push({ name: e.item, start: new Date(e.logged_at), min: +e.amount || null, sub: ['logged by you', e.notes].filter(Boolean).join(' · '), id: e.id });
+  return out.sort((a, b) => a.start - b.start);
+}
+function myDay(d, m, wkts, es) {
+  const acts = dayActivities(d, wkts, es), st = S.settings, g = m?.source === 'garmin';
+  const row = (tile, color, name, sub, big, small, extra = '') => `<div class="act"><span class="tile" style="color:${color}">${tile}</span><div class="mid"><div>${esc(name)}</div><div class="small muted">${esc(sub)}</div></div><div class="end"><div class="num">${esc(big)}</div><div class="small muted">${esc(small)}</div></div>${extra}</div>`;
+  let rows = '';
+  if (m?.asleep_min != null) {
+    const on = m.sleep_onset && localDate(m.sleep_onset), wk = m.wake_time && localDate(m.wake_time);
+    rows += row(glyph('sleep'), 'var(--blue)', 'Sleep', [m.sleep_performance_pct != null ? `score ${fmt(m.sleep_performance_pct)}` : '', m.deep_min != null ? `deep ${hm(m.deep_min)}` : '', m.rem_min != null ? `REM ${hm(m.rem_min)}` : ''].filter(Boolean).join(' · '), hm(m.asleep_min), on && wk ? `${clock(on)} – ${clock(wk)}` : '');
+  }
+  for (const a of acts) {
+    const end = a.min ? new Date(a.start.getTime() + a.min * 60000) : null;
+    rows += row(glyph('move'), 'var(--accent)', a.name, a.sub, a.min ? hm(a.min) : '—', end ? `${clock(a.start)} – ${clock(end)}` : clock(a.start), a.id ? `<button class="del" data-del="${a.id}" aria-label="Delete ${esc(a.name)}">×</button>` : '');
+  }
+  if (!rows) rows = `<div class="empty">${m ? 'No sleep or activity recorded for this day.' : 'No band data for this day yet.'}</div>`;
+  const stat = (v, l) => `<div><div class="num">${v}</div><div class="small muted">${l}</div></div>`;
+  const stats = g ? `<div class="daystats">
+      ${stat(m.steps != null ? Number(m.steps).toLocaleString() : '—', `of ${Number(st.steps_target).toLocaleString()} steps`)}
+      ${stat(m.distance_m != null ? (m.distance_m / 1609.34).toFixed(1) : '—', 'miles')}
+      ${stat(m.active_kcal != null ? fmt(m.active_kcal) : fmt(m.energy_kcal), m.active_kcal != null ? 'active kcal' : 'kcal burned')}
+      ${stat(m.intensity_min != null ? fmt(m.intensity_min) : '—', 'intensity min')}
+    </div>` : m ? `<div class="daystats">${stat(fmt(m.day_strain, 1), 'day strain')}${stat(fmt(m.energy_kcal), 'kcal burned')}${stat(String(acts.length), acts.length === 1 ? 'activity' : 'activities')}${stat(hm(acts.reduce((s, a) => s + (a.min || 0), 0)), 'active time')}</div>` : '';
+  return `<div class="card">
+    <div class="row eyebrow"><span>My day</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-open="activity">+ Activity</button></div>
+    <div style="margin-top:8px">${timeline(d, m, wkts, es)}</div>
+    <div class="acts">${rows}</div>
+    ${stats}
+  </div>`;
+}
 function timeline(d, m, wkts, es) {
   const W = 340, X = (h) => (h / 24) * W;
   let segs = '';
   if (m?.sleep_onset && m?.wake_time) {
-    const on = new Date(m.sleep_onset.replace(' ', 'T')), wk = new Date(m.wake_time.replace(' ', 'T'));
+    const on = localDate(m.sleep_onset), wk = localDate(m.wake_time);
     const start = ymd(on) === d ? on.getHours() + on.getMinutes() / 60 : 0;
     const end = wk.getHours() + wk.getMinutes() / 60;
     segs += `<rect x="${X(start)}" y="12" width="${Math.max(2, X(end) - X(start))}" height="16" rx="4" fill="var(--blue)"/>`;
   }
-  for (const w of wkts) { const t = String(w.started_at); const h = +t.slice(11, 13) + +t.slice(14, 16) / 60; segs += `<rect x="${X(h)}" y="12" width="${Math.max(3, X((w.duration_min || 10) / 60))}" height="16" fill="var(--accent)"/>`; }
-  for (const e of es) { const t = new Date(e.logged_at); const h = t.getHours() + t.getMinutes() / 60; const c = catOf(e.item); segs += `<circle cx="${X(h)}" cy="38" r="3.5" fill="${c === 'alcohol' ? 'var(--amber)' : c === 'caffeine' ? 'var(--coffee)' : c === 'water' ? 'var(--blue)' : '#B9C2CA'}"/>`; }
+  for (const a of dayActivities(d, wkts, es)) { const h = a.start.getHours() + a.start.getMinutes() / 60; segs += `<rect x="${X(h)}" y="12" width="${Math.max(3, Math.min(W - X(h), X((a.min || 10) / 60)))}" height="16" rx="2" fill="var(--accent)"/>`; }
+  for (const e of es.filter((x) => x.kind !== 'activity')) { const t = new Date(e.logged_at); const h = t.getHours() + t.getMinutes() / 60; const c = catOf(e.item); segs += `<circle cx="${X(h)}" cy="38" r="3.5" fill="${c === 'alcohol' ? 'var(--amber)' : c === 'caffeine' ? 'var(--coffee)' : c === 'water' ? 'var(--blue)' : '#B9C2CA'}"/>`; }
   const now = d === todayStr() ? (() => { const t = new Date(); return `<line x1="${X(t.getHours() + t.getMinutes() / 60)}" y1="4" x2="${X(t.getHours() + t.getMinutes() / 60)}" y2="44" stroke="#E8ECEF" stroke-width="2"/>`; })() : '';
   return `<svg viewBox="0 0 ${W} 62" width="100%" height="62" role="img" aria-label="Day timeline"><rect x="0" y="12" width="${W}" height="16" rx="4" fill="#1F262D"/>${segs}${now}
     <g fill="#8A949E" font-size="10"><text x="0" y="58">12a</text><text x="${X(6)}" y="58" text-anchor="middle">6a</text><text x="${X(12)}" y="58" text-anchor="middle">12p</text><text x="${X(18)}" y="58" text-anchor="middle">6p</text><text x="${W}" y="58" text-anchor="end">12a</text></g></svg>`;
@@ -379,7 +418,7 @@ function nowLocalInput(d) {
 }
 function sheetForm(kind) {
   const day = addDays(todayStr(), S.dayOffset);
-  const t = `<label for="f-time">Time</label><input id="f-time" name="time" type="datetime-local" value="${nowLocalInput(day)}">`;
+  const t = `<label for="f-time">${kind === 'activity' ? 'Started at' : 'Time'}</label><input id="f-time" name="time" type="datetime-local" value="${nowLocalInput(day)}">`;
   const opts = (xs) => xs.map((x) => `<option>${esc(x)}</option>`).join('');
   const body = {
     food: `<label for="f-item">What</label><input id="f-item" name="item" required placeholder="Chicken, rice, broccoli"><div class="grid2"><div><label for="f-kcal">kcal</label><input id="f-kcal" name="kcal" type="number" inputmode="numeric"></div><div><label for="f-p">Protein g</label><input id="f-p" name="protein_g" type="number" inputmode="numeric"></div></div>`,
@@ -388,7 +427,7 @@ function sheetForm(kind) {
     bp: `<div class="grid3"><div><label for="f-sys">Systolic</label><input id="f-sys" name="systolic" type="number" inputmode="numeric" required min="60" max="260"></div><div><label for="f-dia">Diastolic</label><input id="f-dia" name="diastolic" type="number" inputmode="numeric" required min="30" max="180"></div><div><label for="f-pulse">Pulse</label><input id="f-pulse" name="pulse" type="number" inputmode="numeric"></div></div>
       <label style="display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink)"><input type="checkbox" name="confound" style="width:20px;height:20px"> Nicotine, caffeine or exercise in the last 30 min</label>`,
     weight: `<label for="f-w">Weight (lb)</label><input id="f-w" name="weight_lb" type="number" step="0.1" inputmode="decimal" required>`,
-    activity: `<label for="f-item">Activity</label><select id="f-item" name="item">${opts(['Tennis', 'Walk', 'Gym', 'Run', 'Yoga', 'Other'])}</select><label for="f-amt">Minutes</label><input id="f-amt" name="amount" type="number" value="60">`,
+    activity: `<label for="f-item">Activity</label><select id="f-item" name="item">${opts(['Tennis', 'Walk', 'Weights', 'Run', 'Bike', 'Swim', 'Golf', 'Pickleball', 'Yoga', 'Hike', 'Other'])}</select><label for="f-amt">Minutes</label><input id="f-amt" name="amount" type="number" inputmode="numeric" value="60" min="1">`,
     note: `<label for="f-item">Note</label><textarea id="f-item" name="item" required></textarea>`,
   }[kind];
   return `<form id="log-form" data-kind="${kind}">${body}${kind === 'note' ? '' : `<label for="f-notes">Notes</label><input id="f-notes" name="notes">`}${t}<button class="btn primary block" style="margin-top:14px">Save</button></form>`;

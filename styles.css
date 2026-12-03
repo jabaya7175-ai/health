@@ -60,3 +60,9 @@ svg text{font-family:Inter,sans-serif}
 #toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#0B0D10;padding:10px 14px;border-radius:12px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20}
 #toast.show{opacity:1}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
+.acts{margin-top:4px}
+.act{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.act .tile{flex:0 0 40px;height:40px;border-radius:12px;background:#0F1317;display:flex;align-items:center;justify-content:center}
+.act .mid{flex:1}.act .end{text-align:right;white-space:nowrap}
+.daystats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;border-top:1px solid var(--line);padding-top:12px;margin-top:2px}
+.daystats .num{font-size:16px;font-weight:600}

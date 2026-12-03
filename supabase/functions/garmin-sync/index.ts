@@ -90,6 +90,11 @@ Deno.serve(async (req) => {
       x.energy_kcal = g("calories.burnedTotal") ?? pick(r, ["totalKilocalories"]);
       x.spo2_pct = g("pulseOx.avgValue") ?? g("pulseOx.averageValue");
       x.resp_rate = g("respiration.avgValue");
+      x.distance_m = g("movement.steps.distanceInMeters");
+      x.active_kcal = g("calories.burnedActive");
+      const im = (r as { intensityMinutes?: { moderate?: number; vigorous?: number } }).intensityMinutes;
+      x.intensity_min = im ? (im.moderate ?? 0) + 2 * (im.vigorous ?? 0) : null;
+      x.max_hr = g("heartRate.maxValue");
     }
   }
   // 3. sleep

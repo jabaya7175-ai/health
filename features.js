@@ -294,9 +294,8 @@ export function install(c) {
 
   // ---------- extend existing screens ----------
   const home0 = VIEWS.home, health0 = VIEWS.health;
-  VIEWS.home = () => home0().replace('<div class="row" style="margin-top:18px"><div class="h1">My Day</div>',
-    `<div class="card"><div class="row eyebrow"><span>Coach</span><a href="#coach" style="color:var(--muted);text-decoration:none">›</a></div><div class="pills" style="margin-top:8px"><button class="pill primary" data-ask="meal">Next meal</button><button class="pill" data-ask="brief">Morning brief</button><label for="home-food-file" class="pill" style="display:flex;align-items:center;margin:0;color:var(--ink)">Meal photo</label><input id="home-food-file" type="file" accept="image/*" style="position:absolute;left:-9999px;width:1px"></div></div>
-     <div class="row" style="margin-top:18px"><div class="h1">My Day</div>`);
+  VIEWS.home = () => home0().replace('<!--coach-->',
+    `<div class="card"><div class="row eyebrow"><span>Coach</span><a href="#coach" style="color:var(--muted);text-decoration:none">›</a></div><div class="pills" style="margin-top:8px"><button class="pill primary" data-ask="meal">Next meal</button><button class="pill" data-ask="brief">Morning brief</button><label for="home-food-file" class="pill" style="display:flex;align-items:center;margin:0;color:var(--ink)">Meal photo</label><input id="home-food-file" type="file" accept="image/*" style="position:absolute;left:-9999px;width:1px"></div></div>`);
   VIEWS.health = () => health0().replace('<a class="card" href="#history"', bpCard() + `<a class="card" href="#labs" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit"><span>Labs <span class="small muted">· ${latestLabs().length} markers</span></span><span class="muted">›</span></a><a class="card" href="#history"`);
 
   // ---------- events ----------
