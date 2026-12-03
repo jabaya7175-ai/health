@@ -64,11 +64,12 @@ Deno.serve(async (req) => {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: Deno.env.get("COACH_MODEL") ?? "claude-sonnet-5-5", max_tokens: m.max, system: m.sys, messages }),
+    body: JSON.stringify({ model: Deno.env.get("COACH_MODEL") ?? "claude-sonnet-5-5", max_tokens: m.max + 3000, system: m.sys, messages }),
   });
   const out = await r.json().catch(() => null);
   if (!r.ok) return json({ error: `Claude API error (HTTP ${r.status}): ${out?.error?.message ?? "unknown"}` }, 502);
   const text = (out?.content ?? []).filter((c: { type: string }) => c.type === "text").map((c: { text: string }) => c.text).join("\n").trim();
+  if (!text) return json({ error: `Claude returned no text (stop_reason: ${out?.stop_reason ?? "?"}; blocks: ${(out?.content ?? []).map((c: { type: string }) => c.type).join(",") || "none"}; model: ${out?.model ?? "?"}).` }, 502);
   if (!m.json) return json({ text });
   const a = text.indexOf("{"), z = text.lastIndexOf("}");
   try { return json({ data: JSON.parse(text.slice(a, z + 1)) }); } catch { return json({ error: "Could not read the result. Try a clearer photo or file." }, 502); }
