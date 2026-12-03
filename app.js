@@ -1,4 +1,4 @@
-import { install } from './features.js?v=12';
+import { install } from './features.js?v=13';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -410,7 +410,7 @@ function viewSettings() {
   </form>
   <div class="card">
     <div class="eyebrow">Garmin</div>
-    <p class="soft small">Last sync: ${S.settings.last_garmin_sync ? esc(new Date(S.settings.last_garmin_sync).toLocaleString()) : 'never'}. The app syncs the last 7 days when you open it.</p>
+    <p class="soft small">Last sync: ${S.settings.last_garmin_sync ? esc(new Date(S.settings.last_garmin_sync).toLocaleString()) : 'never'}. The app syncs when you open it and every 5 minutes while it is open.</p>
     <div class="grid2"><button class="btn primary" data-sync="7">Sync now</button><button class="btn ghost" data-sync="120">Backfill 120 days</button></div>
     <p id="sync-status" class="small muted" role="status"></p>
   </div>
@@ -564,7 +564,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=12');
+    const { importWhoop } = await import('./importer.js?v=13');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
@@ -592,7 +592,7 @@ async function start(session) {
   try {
     await loadAll(); render();
     const last = S.settings.last_garmin_sync ? new Date(S.settings.last_garmin_sync) : null;
-    if (!last || Date.now() - last > 30 * 60 * 1000) garminSync(7, true);
+    if (!last || Date.now() - last > SYNC_EVERY) garminSync(7, true);
   } catch (e) { $('#view').innerHTML = `<div class="card">Could not load data: ${esc(e.message)}</div>`; }
 }
 let started; // undefined until the first auth event, so a signed-out first load still shows the sign-in form
@@ -601,9 +601,17 @@ sb.auth.onAuthStateChange((evt, session) => {
   if (id === started && evt !== 'SIGNED_OUT') return;
   started = id; start(session);
 });
+const SYNC_EVERY = 5 * 60 * 1000;
+// while the app is open and on screen, pull from Garmin every 5 minutes (2 days is enough for a refresh)
+setInterval(() => {
+  if (document.visibilityState !== 'visible' || !S.user || !S.settings) return;
+  const last = S.settings.last_garmin_sync ? new Date(S.settings.last_garmin_sync).getTime() : 0;
+  if (document.activeElement?.closest?.('#view input, #view textarea')) return; // don't redraw the screen under his typing
+  if (Date.now() - last >= SYNC_EVERY - 5000) garminSync(2, true);
+}, 60 * 1000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !S.user || !S.settings) return;
   const last = S.settings.last_garmin_sync ? new Date(S.settings.last_garmin_sync) : 0;
-  if (Date.now() - last > 30 * 60 * 1000) garminSync(7, true);
+  if (Date.now() - last > SYNC_EVERY) garminSync(7, true);
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
