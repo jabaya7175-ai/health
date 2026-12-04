@@ -42,7 +42,7 @@ const localTs = (v: unknown) => {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-  const apiKey = Deno.env.get("GARMIN_API_KEY");
+  const apiKey = Deno.env.get("GARMIN_API_KEY")?.trim();
   if (!apiKey) return json({ error: "GARMIN_API_KEY secret is not set in Supabase." }, 400);
 
   const auth = req.headers.get("Authorization") ?? "";
@@ -68,7 +68,12 @@ Deno.serve(async (req) => {
       const hint = tr.status === 401 || tr.status === 403 ? "Garmin rejected the API key; it may have been replaced or revoked."
         : tr.status === 429 ? "Garmin says too many requests."
         : tr.status >= 500 ? "Garmin's server failed; this is on Garmin's side, not the key." : "";
-      const msg = `Garmin token request failed (HTTP ${tr.status}). ${hint} ${body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 160)}`.trim();
+      // Tell a general Garmin failure from one tied to this key: ask once with a key that cannot be valid.
+      let probe = "";
+      if (tr.status >= 500) {
+        try { const pr = await fetch(`${GARMIN}/personalapitoken-service/personal-api/personal-api-key/token`, { method: "POST", headers: { Authorization: "ApiKey invalid-probe-key" } }); await pr.body?.cancel(); probe = ` [probe: a made-up key gets HTTP ${pr.status}]`; } catch { probe = " [probe: no answer]"; }
+      }
+      const msg = `Garmin token request failed (HTTP ${tr.status}). ${hint} ${body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 160)}`.trim() + probe;
       await admin.from("garmin_auth").upsert({ owner: u.user.id, token: null, token_expires: null, last_fail: new Date().toISOString(), last_fail_msg: msg, updated_at: new Date().toISOString() });
       return { error: msg };
     }
