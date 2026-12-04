@@ -1,4 +1,4 @@
-import { install } from './features.js?v=17';
+import { install } from './features.js?v=18';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -88,12 +88,13 @@ const bpEntries = () => S.entries.filter((e) => e.kind === 'bp' && e.systolic);
 
 // ---------- svg pieces ----------
 function ring(pct, color, label, sub) {
-  const C = 2 * Math.PI * 42, ok = Number.isFinite(pct), v = ok ? Math.max(0, Math.min(1, pct)) : 0;
+  const C = 2 * Math.PI * 42, ok = pct != null && Number.isFinite(pct), v = ok ? Math.max(0, Math.min(1, pct)) : 0;
   if (!ok) color = '#1F262D';
   return `<svg width="96" height="96" viewBox="0 0 100 100" role="img" aria-label="${esc(sub)}">
     <circle cx="50" cy="50" r="42" fill="none" stroke="#1F262D" stroke-width="8"/>
     ${v > 0 ? `<circle cx="50" cy="50" r="42" fill="none" stroke="${color}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(C * v).toFixed(0)} ${C.toFixed(0)}" transform="rotate(-90 50 50)"/>` : ''}
-    <text x="50" y="57" text-anchor="middle" fill="#E8ECEF" font-family="JetBrains Mono, monospace" font-size="20" font-weight="600">${esc(label)}</text></svg><b class="rv">${esc(label)}</b>`;
+    ${ok ? `<text x="50" y="57" text-anchor="middle" fill="#E8ECEF" font-family="JetBrains Mono, monospace" font-size="20" font-weight="600">${esc(label)}</text>`
+      : `<text x="50" y="54" text-anchor="middle" fill="#8A949E" font-size="10" font-weight="600" letter-spacing="1">NO DATA</text>`}</svg><b class="rv">${ok ? esc(label) : '—'}</b>`;
 }
 function donut(frac, center, color = 'var(--accent)') {
   const C = 2 * Math.PI * 30, v = Math.max(0, Math.min(1, frac || 0));
@@ -166,17 +167,18 @@ function viewHome() {
 
   return `
   <div class="topbar home">
-    <button class="small muted sync" data-sync="2" aria-label="Sync with Garmin now" style="border:0;background:transparent;padding:0;height:44px;text-align:left">${syncLabel() || 'Sync'}</button>
+    <button class="small muted sync" data-sync="2" aria-label="Sync with Garmin now" ><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>${syncLabel() || 'Sync'}</span></button>
     <div class="daynav"><button data-day="-1" aria-label="Previous day">‹</button><span class="d">${esc(label)}</span><button data-day="1" aria-label="Next day" ${S.dayOffset >= 0 ? 'disabled' : ''}>›</button></div>
     <a href="#settings" class="icon-btn gear" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
   </div>
+  ${syncNote()}
   <div class="rings-hold"><div class="rings" id="rings">
-    <a class="ring" href="#trends">${ring(m?.sleep_performance_pct / 100, 'var(--blue)', m ? fmt(m.sleep_performance_pct) + '%' : '—', 'Sleep')}<span>SLEEP ›</span></a>
+    <a class="ring" href="#trends">${ring(m?.sleep_performance_pct == null ? null : m.sleep_performance_pct / 100, 'var(--blue)', m ? fmt(m.sleep_performance_pct) + '%' : '—', 'Sleep')}<span>SLEEP ›</span></a>
     ${m?.source === 'garmin'
-      ? `<a class="ring" href="#trends">${ring(m.body_battery_high / 100, battColor(m.body_battery_high), fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
-         <a class="ring" href="#trends">${ring(garminStrain(m, d) / 21, 'var(--amber)', garminStrain(m, d) != null ? garminStrain(m, d).toFixed(1) : '—', 'Estimated strain')}<span>STRAIN ›</span></a>`
-      : `<a class="ring" href="#trends">${ring(m?.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
-         <a class="ring" href="#trends">${ring(m?.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>`}
+      ? `<a class="ring" href="#trends">${ring(m.body_battery_high == null ? null : m.body_battery_high / 100, battColor(m.body_battery_high), fmt(m.body_battery_high), 'Body Battery')}<span>BATTERY ›</span></a>
+         <a class="ring" href="#trends">${ring(garminStrain(m, d) == null ? null : garminStrain(m, d) / 21, 'var(--amber)', garminStrain(m, d) != null ? garminStrain(m, d).toFixed(1) : '—', 'Estimated strain')}<span>STRAIN ›</span></a>`
+      : `<a class="ring" href="#trends">${ring(m?.recovery_pct == null ? null : m.recovery_pct / 100, m ? recColor(m.recovery_pct) : '#1F262D', m ? fmt(m.recovery_pct) + '%' : '—', 'Recovery')}<span>RECOVERY ›</span></a>
+         <a class="ring" href="#trends">${ring(m?.day_strain == null ? null : m.day_strain / 21, 'var(--amber)', m ? fmt(m.day_strain, 1) : '—', 'Strain')}<span>STRAIN ›</span></a>`}
   </div></div>
   ${myDay(d, m, wkts, es)}
   <div class="card"><div class="h2">${S.dayOffset === 0 ? greet() : 'Summary'}</div><div class="soft" style="margin-top:4px">${brief.map(esc).join(' ')}</div></div>
@@ -260,7 +262,7 @@ function myDay(d, m, wkts, es) {
     </div>` : m ? `<div class="daystats">${stat(fmt(m.day_strain, 1), 'day strain')}${stat(fmt(m.energy_kcal), 'kcal burned')}${stat(String(acts.length), acts.length === 1 ? 'activity' : 'activities')}${stat(hm(acts.reduce((s, a) => s + (a.min || 0), 0)), 'active time')}</div>` : '';
   return `<div class="card">
     <div class="row eyebrow"><span>My day</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-open="activity">+ Activity</button></div>
-    <div style="margin-top:8px">${timeline(d, m, wkts, es)}</div>
+    ${((t) => t ? `<div style="margin-top:8px">${t}</div>` : '')(timeline(d, m, wkts, es))}
     <div class="acts">${rows}</div>
     ${stats}
   </div>`;
@@ -277,6 +279,7 @@ function timeline(d, m, wkts, es) {
   for (const n of m?.naps || []) { const on = localDate(n.start), h = on.getHours() + on.getMinutes() / 60; segs += `<rect x="${X(h)}" y="12" width="${Math.max(3, X(n.min / 60))}" height="16" rx="2" fill="var(--blue)" opacity=".7"/>`; }
   for (const a of dayActivities(d, wkts, es)) { const h = a.start.getHours() + a.start.getMinutes() / 60; segs += `<rect x="${X(h)}" y="12" width="${Math.max(3, Math.min(W - X(h), X((a.min || 10) / 60)))}" height="16" rx="2" fill="var(--accent)"/>`; }
   for (const e of es.filter((x) => x.kind !== 'activity')) { const t = new Date(e.logged_at); const h = t.getHours() + t.getMinutes() / 60; const c = catOf(e.item); segs += `<circle cx="${X(h)}" cy="38" r="3.5" fill="${c === 'alcohol' ? 'var(--amber)' : c === 'caffeine' ? 'var(--coffee)' : c === 'water' ? 'var(--blue)' : '#B9C2CA'}"/>`; }
+  if (!segs && d !== todayStr()) return '';
   const now = d === todayStr() ? (() => { const t = new Date(); return `<line x1="${X(t.getHours() + t.getMinutes() / 60)}" y1="4" x2="${X(t.getHours() + t.getMinutes() / 60)}" y2="44" stroke="#E8ECEF" stroke-width="2"/>`; })() : '';
   return `<svg viewBox="0 0 ${W} 62" width="100%" height="62" role="img" aria-label="Day timeline"><rect x="0" y="12" width="${W}" height="16" rx="4" fill="#1F262D"/>${segs}${now}
     <g fill="#8A949E" font-size="10"><text x="0" y="58">12a</text><text x="${X(6)}" y="58" text-anchor="middle">6a</text><text x="${X(12)}" y="58" text-anchor="middle">12p</text><text x="${X(18)}" y="58" text-anchor="middle">6p</text><text x="${W}" y="58" text-anchor="end">12a</text></g></svg>`;
@@ -478,7 +481,15 @@ async function quickLog(name) {
 function syncLabel() {
   if (S.syncing) return 'Syncing…';
   const t = S.settings?.last_garmin_sync; if (!t) return '';
-  return 'Synced ' + new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+// 2. a failed sync is one quiet line under the header; tap it for Garmin's full message
+function syncNote() {
+  if (!S.syncErr) return '';
+  const e = S.syncErr, short = /HTTP 5\d\d|Garmin's server/.test(e) ? "Garmin's server isn't answering. Retrying automatically."
+    : /HTTP 40[13]|rejected/.test(e) ? 'Garmin rejected the API key. Replace it in Supabase.'
+    : /HTTP 429|too many/.test(e) ? 'Garmin is rate-limiting. Retrying later.' : 'Garmin sync failed. Retrying automatically.';
+  return `<button class="syncnote" data-syncnote aria-expanded="false"><span class="dot"></span><span class="s">${esc(short)}</span><span class="full">${esc(e)}</span></button>`;
 }
 async function garminSync(days = 7, quiet = true) {
   if (S.syncing) return; S.syncing = true; if (!quiet) render();
@@ -486,13 +497,14 @@ async function garminSync(days = 7, quiet = true) {
   try {
     const { data, error } = await sb.functions.invoke('garmin-sync', { body: { days } });
     if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch {} throw new Error(msg); }
+    S.syncErr = null;
     await loadAll();
     const bad = Object.entries(data.endpoints || {}).filter(([, v]) => !String(v).startsWith('HTTP 200')).map(([k, v]) => `${k} ${v}`);
     const msg = `Garmin: ${data.days} days, ${data.workouts} workouts.` + (bad.length ? ` Problems: ${bad.join(', ')}` : '') + (data.errors?.length ? ` ${data.errors.join('; ')}` : '');
     if (st) st.textContent = msg; else if (!quiet || bad.length) toast(msg);
   } catch (e) {
-    S.syncFailAt = Date.now();
-    if (st) st.textContent = 'Sync failed: ' + e.message; else if (!quiet) toast('Garmin sync failed: ' + e.message);
+    S.syncFailAt = Date.now(); S.syncErr = e.message;
+    if (st) st.textContent = 'Sync failed: ' + e.message;
   } finally { S.syncing = false; if (!$('#sync-status')) render(); }
 }
 
@@ -531,6 +543,7 @@ document.addEventListener('click', async (ev) => {
   if (t.dataset.del) return deleteEntry(t.dataset.del);
   if (t.dataset.day) { S.dayOffset = Math.min(0, S.dayOffset + +t.dataset.day); return render(); }
   if (t.dataset.trend) { S.trendDays = +t.dataset.trend; return render(); }
+  if ('syncnote' in t.dataset) { t.setAttribute('aria-expanded', String(t.classList.toggle('open'))); return; }
   if (t.dataset.sync) return garminSync(+t.dataset.sync, false);
   if (t.id === 'signout') { await sb.auth.signOut(); location.hash = ''; return; }
 });
@@ -566,7 +579,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=17');
+    const { importWhoop } = await import('./importer.js?v=18');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
