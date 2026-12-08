@@ -1,6 +1,6 @@
 // Caches the app shell so it opens instantly and offline; data always comes from Supabase.
-const CACHE = 'health-shell-v21';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './importer.js', './features.js', './manifest.webmanifest', './icons/icon-192.png'];
+const CACHE = 'health-shell-v22';
+const SHELL = ['./', './index.html', './styles.css', './app.js', './importer.js', './features.js', './demo.js', './manifest.webmanifest', './icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

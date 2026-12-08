@@ -1,5 +1,8 @@
-import { install } from './features.js?v=20';
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { install } from './features.js?v=21';
+// ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
+const DEMO = new URLSearchParams(location.search).has('demo');
+const { createClient } = DEMO ? await import('./demo.js?v=21') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
 const SUPABASE_URL = 'https://hiuyhasmwukqiclsdcsj.supabase.co';
@@ -481,7 +484,7 @@ function syncNote() {
   return `<button class="syncnote" data-syncnote aria-expanded="false"><span class="dot"></span><span class="s">${esc(short)}</span><span class="full">${esc(e)}</span></button>`;
 }
 // The iPhone app (native shell) can fetch Garmin's token from the phone's own connection; Garmin refuses the server's.
-const garminBridge = () => window.webkit?.messageHandlers?.garmin || null;
+const garminBridge = () => (DEMO ? null : window.webkit?.messageHandlers?.garmin || null);
 async function phoneKeyStatus() {
   const b = garminBridge(); if (!b) return false;
   if (S.garminKey == null) { try { S.garminKey = !!(await b.postMessage({ action: 'status' }))?.hasKey; } catch { S.garminKey = false; } }
@@ -589,7 +592,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=20');
+    const { importWhoop } = await import('./importer.js?v=21');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
