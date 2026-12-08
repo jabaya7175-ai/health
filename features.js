@@ -274,7 +274,8 @@ export function install(c) {
       // Early estimate: the average of clean morning readings so far (Garmin starts shaping it at 30 paired mornings).
       const days = Object.values(byDay), ss = days.map((es) => mean(es.map((e) => +e.systolic))), ds = days.map((es) => mean(es.map((e) => +e.diastolic)));
       out.early = true; out.days = days.length;
-      if (days.length) { out.sys = mean(ss); out.dia = mean(ds); out.pm = days.length >= 3 ? Math.max(4, Math.round(sd(ss) || 0)) : 10; }
+      const spread = (xs) => { const m = mean(xs); return Math.sqrt(xs.reduce((t, v) => t + (v - m) ** 2, 0) / Math.max(1, xs.length - 1)); };
+      if (days.length) { out.sys = mean(ss); out.dia = mean(ds); out.pm = days.length >= 3 ? Math.max(4, Math.round(spread(ss))) : 10; }
       return out;
     }
     const loo = (key) => { let em = 0, en = 0; pairs.forEach((p, i) => { const rest = pairs.filter((_, k) => k !== i), f = fit(rest.map((r) => r.x), rest.map((r) => r[key])); em += Math.abs((f ? f(p.x) : mean(rest.map((r) => r[key]))) - p[key]); en += Math.abs(mean(rest.map((r) => r[key])) - p[key]); }); return { model: em / pairs.length, naive: en / pairs.length }; };
