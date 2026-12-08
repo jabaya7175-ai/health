@@ -20,6 +20,21 @@ for (let n = 29; n >= 0; n--) {
   if (n % 2 === 0) db.entries.push({ owner: user.id, id: idc++, kind: 'bp', item: 'Blood pressure', systolic: 118 + Math.round(rnd() * 14), diastolic: 74 + Math.round(rnd() * 10), pulse: 60, amount: 1, notes: '', logged_at: new Date(dayN(n).setHours(7, 30)).toISOString() });
   if (n % 2 === 1) db.entries.push({ owner: user.id, id: idc++, kind: 'weight', item: 'Weight', weight_lb: 186 - (29 - n) * 0.1 + rnd(), amount: 1, notes: '', logged_at: new Date(dayN(n).setHours(7, 0)).toISOString() });
 }
+// Half-hourly heart rate for the last 14 days, and a morning dose with readings before and after it.
+db.hr_30 = [];
+for (let n = 13; n >= 0; n--) {
+  const base = dayN(n); base.setHours(0, 0, 0, 0);
+  for (let k = 0; k < 48; k++) {
+    const ms = base.getTime() + k * 1800000; if (ms > Date.now()) break;
+    const h = k / 2, awake = h >= 7 && h < 23, active = (h >= 17.5 && h < 19) && n % 3 === 0;
+    db.hr_30.push({ owner: user.id, ts: new Date(ms).toISOString(), hr: Math.round((awake ? 68 : 54) + (active ? 45 : 0) + rnd() * 8), n: 30 });
+  }
+  const at = (hh, mm) => { const d = dayN(n); d.setHours(hh, mm, 0, 0); return d.toISOString(); };
+  if (dayN(n).setHours(8, 0) < Date.now()) db.entries.push({ owner: user.id, id: idc++, kind: 'dose', item: 'Benazepril', amount: 20, notes: '', logged_at: at(8, 0) });
+  if (n % 2 === 0 && dayN(n).setHours(14, 0) < Date.now()) db.entries.push({ owner: user.id, id: idc++, kind: 'bp', item: 'Cuff reading', systolic: 117 + Math.round(rnd() * 8), diastolic: 74 + Math.round(rnd() * 6), pulse: 66, amount: 1, notes: '', logged_at: at(14, 0) });
+  if (n % 3 === 0 && dayN(n).setHours(18, 30) < Date.now()) db.entries.push({ owner: user.id, id: idc++, kind: 'bp', item: 'Cuff reading', systolic: 132 + Math.round(rnd() * 8), diastolic: 84 + Math.round(rnd() * 5), pulse: 104, amount: 1, notes: 'after tennis', logged_at: at(18, 30) });
+}
+db.entries.sort((a, b) => a.logged_at.localeCompare(b.logged_at));
 class Q {
   constructor(t) { this.t = t; this.op = 'select'; this.f = []; this.one = null; this.ord = null; this.rng = null; this.lim = null; }
   select() { return this; }

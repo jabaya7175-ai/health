@@ -1,7 +1,7 @@
-import { install } from './features.js?v=32';
+import { install } from './features.js?v=34';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=32') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=34') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -206,7 +206,7 @@ function viewHome() {
 const cap = (s) => String(s).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 function greet() { const h = new Date().getHours(); return h < 12 ? 'Morning, Joshua.' : h < 18 ? 'Afternoon, Joshua.' : 'Evening, Joshua.'; }
 function entryRow(e) {
-  const v = e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : e.kind === 'weight' ? `${fmt(e.weight_lb, 1)} lb` : e.kcal ? `${Math.round(e.kcal)} kcal` : (+e.amount > 1 ? `×${+e.amount}` : '');
+  const v = e.kind === 'dose' ? (e.amount ? `${+e.amount} mg` : 'taken') : e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : e.kind === 'weight' ? `${fmt(e.weight_lb, 1)} lb` : e.kcal ? `${Math.round(e.kcal)} kcal` : (+e.amount > 1 ? `×${+e.amount}` : '');
   return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(new Date(e.logged_at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }))} · ${esc(timeOf(e.logged_at))}${e.pulse ? ` · pulse ${esc(e.pulse)}` : ''}${e.source === 'garmin' ? ' · from Garmin' : e.source === 'apple_health' ? ' · from Apple Health' : ''}</div></div><div class="row"><span class="num small">${esc(v)}</span>${e.source && e.source !== 'app' ? '' : `<button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button>`}</div></div>`;
 }
 const clock = (t) => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -322,6 +322,10 @@ function viewBP() {
     </div>
   </div>
   <!--estimate-->
+  ${(() => { const ds = S.entries.filter((e) => e.kind === 'dose'), last = ds.at(-1), today = ds.filter((e) => entryDay(e) === t);
+    return `<div class="card"><div class="row eyebrow"><span>Medication</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-open="dose">Log dose</button></div>
+      <div class="small" style="margin-top:6px">${last ? `Last: ${esc(last.item)}${last.amount ? ` ${+last.amount} mg` : ''} · ${esc(new Date(last.logged_at).toLocaleDateString([], { month: 'short', day: 'numeric' }))} ${esc(timeOf(last.logged_at))} (${fmt((Date.now() - new Date(last.logged_at)) / 3600000, 1)} h ago)` : 'No doses logged yet. Logging each dose lets the estimate learn how your pressure moves after it.'}</div>
+      ${today.length ? `<div class="list" style="margin-top:6px">${today.slice().reverse().map(entryRow).join('')}</div>` : ''}</div>`; })()}
   <!--coach-->
   <div class="row" style="margin-top:18px"><div class="h1">Readings</div><span class="small muted">${bp.length || ''}</span></div>
   <div class="card list">${bp.slice(-30).reverse().map(entryRow).join('') || '<div class="empty">Take 2 readings each morning: seated 5 minutes, same arm, before coffee or nicotine. Tap Log reading.</div>'}</div>`;
@@ -475,7 +479,7 @@ function viewSettings() {
 
 // ---------- log sheet ----------
 // Food, drinks and workouts are not logged here: workouts come from Garmin, and food/drink tracking was dropped.
-const LOG_KINDS = { bp: 'Blood pressure' };
+const LOG_KINDS = { bp: 'Blood pressure', dose: 'Medication' };
 const HIDDEN_KINDS = ['food', 'drink', 'activity'];
 const quickItems = () => { const v = (S.settings?.quick_items || []).filter((q) => (QUICK[q]?.kind || (catOf(q) === 'nicotine' ? 'vice' : 'drink')) === 'vice'); return v.length ? v : ['Nicotine pouch']; };
 function nowLocalInput(d) {
@@ -494,6 +498,8 @@ function sheetForm(kind) {
       <label style="display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink)"><input type="checkbox" name="confound" style="width:20px;height:20px"> Nicotine, caffeine or exercise in the last 30 min</label>`,
     weight: `<label for="f-w">Weight (lb)</label><input id="f-w" name="weight_lb" type="number" step="0.1" inputmode="decimal" required>`,
     activity: `<label for="f-item">Activity</label><select id="f-item" name="item">${opts(['Tennis', 'Walk', 'Weights', 'Run', 'Bike', 'Swim', 'Golf', 'Pickleball', 'Yoga', 'Hike', 'Other'])}</select><label for="f-amt">Minutes</label><input id="f-amt" name="amount" type="number" inputmode="numeric" value="60" min="1">`,
+    dose: `<label for="f-item">Medication</label><input id="f-item" name="item" required value="${esc(S.entries.filter((e) => e.kind === 'dose').at(-1)?.item || '')}" placeholder="e.g. Benazepril" autocapitalize="words">
+      <label for="f-amt">Dose (mg, optional)</label><input id="f-amt" name="dose_mg" type="number" inputmode="decimal" step="0.5" value="${esc(S.entries.filter((e) => e.kind === 'dose').at(-1)?.amount ?? '')}">`,
     note: `<label for="f-item">Note</label><textarea id="f-item" name="item" required></textarea>`,
   }[kind];
   return `<form id="log-form" data-kind="${kind}">${body}${kind === 'note' ? '' : `<label for="f-notes">Notes</label><input id="f-notes" name="notes">`}${t}<button class="btn primary block" style="margin-top:14px">Save</button></form>`;
@@ -501,8 +507,8 @@ function sheetForm(kind) {
 function openSheet(kind = 'bp') {
   $('#sheet').hidden = false;
   $('#sheet-title').textContent = 'Log';
-  $('#sheet-title').textContent = 'Blood pressure';
-  $('#sheet-body').innerHTML = sheetForm('bp');
+  $('#sheet-title').textContent = 'Log';
+  $('#sheet-body').innerHTML = `<div class="tabs-k">${Object.entries(LOG_KINDS).map(([k, l]) => `<button class="pill ${k === kind ? 'on' : ''}" data-kind-tab="${k}">${l}</button>`).join('')}</div>${sheetForm(kind)}`;
 }
 const closeSheet = () => { $('#sheet').hidden = true; };
 
@@ -725,6 +731,7 @@ document.addEventListener('submit', async (ev) => {
       systolic: n('systolic'), diastolic: n('diastolic'), pulse: n('pulse'), weight_lb: n('weight_lb'),
       notes: [fd.notes, fd.confound ? 'confounded' : ''].filter(Boolean).join(' · '), logged_at: new Date(fd.time).toISOString() };
     if (kind === 'bp') row.item = 'Cuff reading';
+    if (kind === 'dose') row.amount = n('dose_mg');
     if (kind === 'weight') row.item = 'Weigh-in';
     if (kind === 'drink' && row.kcal == null && QUICK[row.item]) row.kcal = (QUICK[row.item].kcal || 0) * row.amount;
     if (await insertEntry(row)) { closeSheet(); toast('Saved'); }
@@ -742,7 +749,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=32');
+    const { importWhoop } = await import('./importer.js?v=34');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
