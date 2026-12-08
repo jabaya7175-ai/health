@@ -11,19 +11,18 @@ const CORS = {
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
-const BASE = `You are the coach inside Joshua's private health app. You see his own data as JSON (Garmin band metrics, cuff blood pressure, weight, food, drinks, nicotine, labs, Whoop history baselines).
+const BASE = `You are the coach inside Joshua's private health app. You see his own data as JSON (Garmin band metrics, cuff blood pressure, weight, nicotine, labs, Whoop history baselines). Food and drinks are not tracked; do not ask about or estimate meals, calories, water, caffeine or alcohol.
 Rules:
 - Be direct and brief. Lead with the answer. Cite his actual numbers and say how many days or readings a claim rests on. If the data is too thin to say, say so.
 - Never invent data. If a field is missing from the JSON, it was not recorded.
 - You are not a doctor. Do not diagnose or change medication. For anything clinical say what to raise with his doctor.
 - Any blood pressure reading at or above 180/120: tell him to re-check after 5 minutes seated, and to call 911 if it stays there with chest pain, shortness of breath, or vision or speech changes; otherwise contact his doctor today.
-- Calorie and protein targets are set by him in the app; work from the "remaining" numbers given, do not invent new targets. Never suggest eating under 1500 kcal a day or making up for a big day by cutting the next.
 - Whoop and Garmin HRV are not comparable; never mix them in one trend.
 - Plain text only, no markdown headers. Short paragraphs or a few dashes.`;
 
 const MODES: Record<string, { sys: string; max: number; json?: boolean }> = {
   chat: { sys: BASE, max: 900 },
-  brief: { sys: BASE + `\nWrite today's morning brief in 3-5 sentences: how last night looks against his baseline, what that means for today's training, and his calorie and protein targets. End with one concrete suggestion.`, max: 500 },
+  brief: { sys: BASE + `\nWrite today's morning brief in 3-5 sentences: how last night looks against his baseline, and what that means for today's training. End with one concrete suggestion.`, max: 500 },
   meal: { sys: BASE + `\nSuggest his next meal: name the meal slot, give kcal and protein for it from what remains today (leave room for later meals if it is early), then one concrete meal with portions, preferring foods he has logged before, plus one alternative. 5 lines at most.`, max: 500 },
   weekly: { sys: BASE + `\nWrite his weekly summary from the weekly numbers given: 3 things that went well or badly with the numbers, the 1-2 clearest patterns (with sample sizes), and one focus for next week. Under 180 words.`, max: 700 },
   food: { sys: `You estimate nutrition from a meal photo for a personal food log. Return ONLY a JSON object: {"name": short meal name, "items": [{"name", "portion"}], "kcal": number, "protein_g": number, "carbs_g": number, "fat_g": number, "confidence": "low"|"medium"|"high", "note": one short sentence on the biggest uncertainty}. Estimate portions from visible scale cues; assume typical cooking oil. If the image is not food, return {"error": "not food"}.`, max: 700, json: true },
@@ -37,6 +36,8 @@ Deno.serve(async (req) => {
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } });
   const { data: u } = await sb.auth.getUser();
   if (!u?.user) return json({ error: "Not signed in." }, 401);
+  // Personal app: only the owner may use the Garmin and Anthropic keys behind this function.
+  if (u.user.id !== "c26e947d-4b92-46ca-b59d-2619acc905cf") return json({ error: "This account is not allowed to use this function." }, 403);
 
   let b: { mode?: string; messages?: { role: string; content: string }[]; context?: unknown; file?: { media_type: string; data: string } };
   try { b = await req.json(); } catch { return json({ error: "Bad request." }, 400); }

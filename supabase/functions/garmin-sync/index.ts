@@ -49,6 +49,8 @@ Deno.serve(async (req) => {
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });
   const { data: u } = await sb.auth.getUser();
   if (!u?.user) return json({ error: "Not signed in." }, 401);
+  // Personal app: only the owner may use the Garmin and Anthropic keys behind this function.
+  if (u.user.id !== "c26e947d-4b92-46ca-b59d-2619acc905cf") return json({ error: "This account is not allowed to use this function." }, 403);
 
   let days = 7, given = "", clientToken = false;
   try {
