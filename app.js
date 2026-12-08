@@ -1,7 +1,7 @@
-import { install } from './features.js?v=28';
+import { install } from './features.js?v=29';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=28') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=29') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -207,7 +207,7 @@ const cap = (s) => String(s).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperC
 function greet() { const h = new Date().getHours(); return h < 12 ? 'Morning, Joshua.' : h < 18 ? 'Afternoon, Joshua.' : 'Evening, Joshua.'; }
 function entryRow(e) {
   const v = e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : e.kind === 'weight' ? `${fmt(e.weight_lb, 1)} lb` : e.kcal ? `${Math.round(e.kcal)} kcal` : (+e.amount > 1 ? `×${+e.amount}` : '');
-  return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(timeOf(e.logged_at))} · ${esc(e.kind)}${e.source === 'garmin' ? ' · from Garmin' : e.source === 'apple_health' ? ' · from Apple Health' : ''}</div></div><div class="row"><span class="num small">${esc(v)}</span>${e.source && e.source !== 'app' ? '' : `<button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button>`}</div></div>`;
+  return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(new Date(e.logged_at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }))} · ${esc(timeOf(e.logged_at))}${e.pulse ? ` · pulse ${esc(e.pulse)}` : ''}${e.source === 'garmin' ? ' · from Garmin' : e.source === 'apple_health' ? ' · from Apple Health' : ''}</div></div><div class="row"><span class="num small">${esc(v)}</span>${e.source && e.source !== 'app' ? '' : `<button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button>`}</div></div>`;
 }
 const clock = (t) => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const localDate = (v) => new Date(String(v).replace(' ', 'T').slice(0, 19));
@@ -712,7 +712,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=28');
+    const { importWhoop } = await import('./importer.js?v=29');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
