@@ -1,7 +1,7 @@
-import { install } from './features.js?v=34';
+import { install } from './features.js?v=35';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=34') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=35') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -73,7 +73,11 @@ async function loadAll() {
   if (entries.error) throw entries.error;
   S.settings = settings.data;
   if (!S.settings) { const r = await sb.from('settings').insert({}).select().single(); S.settings = r.data; }
-  Object.assign(S, { daily, workouts, habits, entries: entries.data });
+  // Deleted entries sit in the trash for 30 days (deleted_at set), then are removed for good.
+  const cutoff = Date.now() - 30 * 86400000, all = entries.data || [];
+  const expired = all.filter((e) => e.deleted_at && Date.parse(e.deleted_at) < cutoff).map((e) => e.id);
+  if (expired.length) sb.from('entries').delete().in('id', expired).then(() => {});
+  Object.assign(S, { daily, workouts, habits, entries: all.filter((e) => !e.deleted_at), trash: all.filter((e) => e.deleted_at && Date.parse(e.deleted_at) >= cutoff) });
   if (ctx.loadExtra) await ctx.loadExtra();
 }
 
@@ -327,7 +331,7 @@ function viewBP() {
       <div class="small" style="margin-top:6px">${last ? `Last: ${esc(last.item)}${last.amount ? ` ${+last.amount} mg` : ''} · ${esc(new Date(last.logged_at).toLocaleDateString([], { month: 'short', day: 'numeric' }))} ${esc(timeOf(last.logged_at))} (${fmt((Date.now() - new Date(last.logged_at)) / 3600000, 1)} h ago)` : 'No doses logged yet. Logging each dose lets the estimate learn how your pressure moves after it.'}</div>
       ${today.length ? `<div class="list" style="margin-top:6px">${today.slice().reverse().map(entryRow).join('')}</div>` : ''}</div>`; })()}
   <!--coach-->
-  <div class="row" style="margin-top:18px"><div class="h1">Readings</div><span class="small muted">${bp.length || ''}</span></div>
+  <div class="row" style="margin-top:18px"><div class="h1">Readings</div><a href="#trash" class="small muted" style="text-decoration:none">${(S.trash || []).length ? `Trash (${S.trash.length})` : ''}</a></div>
   <div class="card list">${bp.slice(-30).reverse().map(entryRow).join('') || '<div class="empty">Take 2 readings each morning: seated 5 minutes, same arm, before coffee or nicotine. Tap Log reading.</div>'}</div>`;
 }
 
@@ -473,6 +477,7 @@ function viewSettings() {
     <label for="whoop-file">Whoop export</label><input id="whoop-file" type="file" accept=".zip,.csv" multiple>
     <p id="import-status" class="small muted" role="status"></p>
   </div>
+  <a class="card" href="#trash" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit"><span>Trash <span class="small muted">· ${(S.trash || []).length} item${(S.trash || []).length === 1 ? '' : 's'}</span></span><span class="muted">›</span></a>
   <div class="card"><div class="eyebrow">Change password</div>${pwForm('New password (at least 8 characters)')}</div>
   <div class="card"><div class="small muted">Signed in as ${esc(S.user?.email)}</div><button class="btn ghost block" id="signout" style="margin-top:10px">Sign out</button></div>`;
 }
@@ -522,18 +527,33 @@ async function insertEntry(row) {
 }
 async function deleteEntry(id) {
   const gone = S.entries.find((e) => String(e.id) === String(id));
-  const { error } = await sb.from('entries').delete().eq('id', id);
+  const { data, error } = await sb.from('entries').update({ deleted_at: new Date().toISOString() }).eq('id', id).select().single();
   if (error) return toast('Could not delete: ' + error.message);
-  S.entries = S.entries.filter((e) => String(e.id) !== String(id)); render();
-  if (gone) toast(gone.kind === 'bp' ? `Deleted ${gone.systolic}/${gone.diastolic}` : 'Deleted', { label: 'Undo', run: () => restoreEntry(gone) });
+  S.entries = S.entries.filter((e) => String(e.id) !== String(id));
+  S.trash = [...(S.trash || []), data || { ...gone, deleted_at: new Date().toISOString() }]; render();
+  if (gone) toast(gone.kind === 'bp' ? `Moved ${gone.systolic}/${gone.diastolic} to trash` : 'Moved to trash', { label: 'Undo', run: () => restoreEntry(gone.id) });
 }
-// Put a deleted entry back as it was (same time, values and notes; it gets a new row id).
-async function restoreEntry(e) {
-  const { id, created_at, ...row } = e;
-  const { data, error } = await sb.from('entries').insert(row).select().single();
+// Take an entry back out of the trash, exactly as it was.
+async function restoreEntry(id) {
+  const { data, error } = await sb.from('entries').update({ deleted_at: null }).eq('id', id).select().single();
   if (error) return toast('Could not restore: ' + error.message);
+  S.trash = (S.trash || []).filter((e) => String(e.id) !== String(id));
   S.entries.push(data); S.entries.sort((a, b) => new Date(a.logged_at) - new Date(b.logged_at)); render();
   toast('Restored');
+}
+async function purgeEntry(id) {
+  const { error } = await sb.from('entries').delete().eq('id', id);
+  if (error) return toast('Could not delete: ' + error.message);
+  S.trash = (S.trash || []).filter((e) => String(e.id) !== String(id)); render();
+}
+function viewTrash() {
+  const tr = (S.trash || []).slice().sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
+  const left = (e) => Math.max(0, 30 - Math.floor((Date.now() - Date.parse(e.deleted_at)) / 86400000));
+  return `<div class="topbar"><div class="h1">Trash</div><a href="#settings" class="muted" style="padding:12px 0">Back</a></div>
+  <div class="small muted" style="margin-bottom:8px">Deleted readings and doses stay here for 30 days, then are removed for good.</div>
+  <div class="card list">${tr.map((e) => `<div class="item"><div><div>${e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : esc(e.item)}${e.kind === 'dose' && e.amount ? ` ${+e.amount} mg` : ''}</div>
+    <div class="small muted">${esc(new Date(e.logged_at).toLocaleDateString([], { month: 'short', day: 'numeric' }))} ${esc(timeOf(e.logged_at))} · ${left(e)} day${left(e) === 1 ? '' : 's'} left</div></div>
+    <div class="row" style="gap:6px"><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-restore="${e.id}">Restore</button><button class="btn ghost" style="height:32px;padding:0 8px;font-size:12px" data-purge="${e.id}">Delete now</button></div></div>`).join('') || '<div class="empty">Trash is empty.</div>'}</div>`;
 }
 async function quickLog(name) {
   const q = QUICK[name] || { kind: catOf(name) === 'nicotine' ? 'vice' : 'drink' };
@@ -567,7 +587,7 @@ async function importHealthBP(days = 30) {
   const h = healthBridge(); if (!h || !healthOn()) return 0;
   const r = await h.postMessage({ action: 'bp', days });
   const mine = S.entries.filter((e) => e.kind === 'bp' && (e.source || 'app') === 'app');
-  const have = new Set(S.entries.map((e) => e.ext_id).filter(Boolean));
+  const have = new Set([...S.entries, ...(S.trash || [])].map((e) => e.ext_id).filter(Boolean));
   // Key on time and values, not Apple's sample id: Garmin Connect deletes and rewrites its Apple Health samples on every sync.
   const key = (x) => `hk-${new Date(x.start).toISOString().slice(0, 16)}-${x.sys}-${x.dia}`;
   const rows = (r?.readings || []).filter((x) => !have.has(key(x)) && !have.has('hk-' + x.uuid)).filter((x) => !mine.some((e) => Math.abs(new Date(e.logged_at) - new Date(x.start)) < 10 * 60000 && +e.systolic === x.sys && +e.diastolic === x.dia))
@@ -615,7 +635,7 @@ async function garminSync(days = 7, quiet = true) {
 }
 
 // ---------- routing & events ----------
-const VIEWS = { home: viewBP, settings: viewSettings };
+const VIEWS = { home: viewBP, settings: viewSettings, trash: viewTrash };
 const ctx = { S, sb, $, esc, fmt, mean, addDays, todayStr, ymd, entryDay, entriesOn, countCat, catOf, metricsFor, bpEntries, line, bars, donut, VIEWS, render, toast, insertEntry };
 install(ctx);
 function render() {
@@ -699,6 +719,8 @@ document.addEventListener('click', async (ev) => {
   if (t.dataset.open) return openSheet(t.dataset.open);
   if (t.dataset.quick) return quickLog(t.dataset.quick);
   if (t.dataset.del) return deleteEntry(t.dataset.del);
+  if (t.dataset.restore) return restoreEntry(t.dataset.restore);
+  if (t.dataset.purge) { if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again'; return; } return purgeEntry(t.dataset.purge); }
   if (t.dataset.day) { S.dayOffset = Math.min(0, S.dayOffset + +t.dataset.day); return render(); }
   if (t.dataset.trend) { S.trendDays = +t.dataset.trend; return render(); }
   if ('hkConnect' in t.dataset || 'hkImport' in t.dataset) {
@@ -749,7 +771,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=34');
+    const { importWhoop } = await import('./importer.js?v=35');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
