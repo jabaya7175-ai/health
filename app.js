@@ -1,7 +1,7 @@
-import { install } from './features.js?v=25';
+import { install } from './features.js?v=26';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=25') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=26') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -500,8 +500,10 @@ async function importHealthBP(days = 30) {
   const r = await h.postMessage({ action: 'bp', days });
   const mine = S.entries.filter((e) => e.kind === 'bp' && (e.source || 'app') === 'app');
   const have = new Set(S.entries.map((e) => e.ext_id).filter(Boolean));
-  const rows = (r?.readings || []).filter((x) => !have.has('hk-' + x.uuid)).filter((x) => !mine.some((e) => Math.abs(new Date(e.logged_at) - new Date(x.start)) < 10 * 60000 && +e.systolic === x.sys && +e.diastolic === x.dia))
-    .map((x) => ({ kind: 'bp', item: 'Blood pressure', systolic: x.sys, diastolic: x.dia, amount: 1, notes: x.source ? `via ${x.source}` : '', logged_at: x.start, source: 'apple_health', ext_id: 'hk-' + x.uuid }));
+  // Key on time and values, not Apple's sample id: Garmin Connect deletes and rewrites its Apple Health samples on every sync.
+  const key = (x) => `hk-${new Date(x.start).toISOString().slice(0, 16)}-${x.sys}-${x.dia}`;
+  const rows = (r?.readings || []).filter((x) => !have.has(key(x)) && !have.has('hk-' + x.uuid)).filter((x) => !mine.some((e) => Math.abs(new Date(e.logged_at) - new Date(x.start)) < 10 * 60000 && +e.systolic === x.sys && +e.diastolic === x.dia))
+    .map((x) => ({ kind: 'bp', item: 'Blood pressure', systolic: x.sys, diastolic: x.dia, amount: 1, notes: x.source ? `via ${x.source}` : '', logged_at: x.start, source: 'apple_health', ext_id: key(x) }));
   if (!rows.length) return 0;
   const { error } = await sb.from('entries').upsert(rows, { onConflict: 'owner,ext_id' });
   if (error) throw new Error('Apple Health: ' + error.message);
@@ -663,7 +665,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=25');
+    const { importWhoop } = await import('./importer.js?v=26');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
