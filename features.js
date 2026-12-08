@@ -30,7 +30,7 @@ export function install(c) {
       last_7_days_logged: { nicotine: countCat(wk, 'nicotine') },
       garmin_last_14_days: S.daily.filter((r) => r.source === 'garmin' && r.date >= addDays(t, -13)).map((r) => ({ date: r.date, sleep_score: r.sleep_performance_pct, asleep_min: r.asleep_min, nap_min: r.nap_min || undefined, bedtime: r.sleep_onset?.slice(11, 16), hrv_ms: r.hrv_ms, rhr: r.rhr_bpm, stress_avg: r.stress_avg, body_battery_high: r.body_battery_high, steps: r.steps })),
       workouts_last_14_days: S.workouts.filter((x) => String(x.started_at).slice(0, 10) >= addDays(t, -13)).map((x) => ({ start: x.started_at, activity: x.activity, min: x.duration_min, avg_hr: x.avg_hr, source: x.source })),
-      bp_cuff_last_10: bpEntries().slice(-10).map((e) => ({ at: e.logged_at.slice(0, 16), sys: e.systolic, dia: e.diastolic, pulse: e.pulse, notes: e.notes })),
+      bp_readings_last_40: bpEntries().slice(-40).map((e) => ({ at: new Date(e.logged_at).toString().slice(0, 21), sys: e.systolic, dia: e.diastolic, pulse: e.pulse, notes: e.notes || undefined, source: e.source && e.source !== 'app' ? e.source : undefined })),
       weight: { latest_lb: wts.at(-1)?.weight_lb ?? null, avg7_lb: mean(wts.filter((e) => entryDay(e) > addDays(t, -7)).map((e) => +e.weight_lb)), start_lb: st.start_weight_lb, goal_lb: st.goal_weight_lb },
       whoop_history_baseline: w.length ? { nights: w.length, from: w[0].date, to: w.at(-1).date, hrv_ms: Math.round(mean(w.map((r) => r.hrv_ms))), rhr: Math.round(mean(w.map((r) => r.rhr_bpm))), asleep_min: Math.round(mean(w.map((r) => r.asleep_min))), recovery_pct: Math.round(mean(w.map((r) => r.recovery_pct))) } : null,
       labs_latest: latestLabs().map((l) => ({ marker: l.marker, value: +l.value, unit: l.unit, range: l.ref_text, date: l.drawn_on, previous: l.prev ? +l.prev.value : null })),
@@ -48,16 +48,18 @@ export function install(c) {
   }
   async function ask(mode, text) {
     if (S.busy) return;
-    S.busy = mode; S.chatError = '';
+    S.busy = mode; S.chatError = ''; S.lastMode = mode;
     if (text) await saveMsg('user', text);
-    if (mode !== 'weekly' && location.hash !== '#coach') location.hash = '#coach'; else render();
+    const stay = mode === 'weekly' || mode === 'labfocus';
+    if (!stay && location.hash !== '#coach') location.hash = '#coach'; else render();
     try {
       const r = await callCoach({ mode, context: mode === 'weekly' ? { ...context(), week: weekStats() } : context(), messages: S.chat.slice(-12).map((m) => ({ role: m.role, content: m.content })) });
       await saveMsg('assistant', r.text, mode);
       if (mode === 'weekly') S.weeklyText = r.text;
+      if (mode === 'labfocus') S.labFocus = r.text;
     } catch (e) { S.chatError = e.message; }
     S.busy = ''; render();
-    if (mode !== 'weekly') requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+    if (!stay) requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
   }
 
   // ---------- files ----------
@@ -124,12 +126,16 @@ export function install(c) {
     const P = (x) => Math.max(0, Math.min(100, ((x - min) / (max - min)) * 100));
     return `<div class="range"><div class="band" style="left:${lo == null ? 0 : P(a)}%;width:${(hi == null ? 100 : P(b)) - (lo == null ? 0 : P(a))}%"></div><div class="dot" style="left:${P(v)}%;background:${SC[labStatus(l)]}"></div></div>`;
   }
+  const labFocusText = () => S.labFocus ?? [...S.chat].reverse().find((m) => m.kind === 'labfocus' && m.role === 'assistant')?.content ?? '';
   VIEWS.labs = () => {
     const ls = latestLabs(), n = { in: 0, edge: 0, out: 0, none: 0 };
     ls.forEach((l) => n[labStatus(l)]++);
     const dates = [...new Set(S.labs.map((l) => l.drawn_on))];
     const order = { out: 0, edge: 1, in: 2, none: 3 };
-    return `<div class="topbar"><div class="h1">Labs</div><a href="#more" class="muted" style="padding:12px 0">Back</a></div>
+    return `<div class="topbar"><div class="h1">Labs</div><span></span></div>
+    ${ls.length ? `<div class="card" style="border:1px solid var(--accent-d)"><div class="row eyebrow"><span>What to focus on</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-ask="labfocus">${S.busy === 'labfocus' ? 'Reading…' : labFocusText() ? 'Refresh' : 'Analyze'}</button></div>
+      ${labFocusText() ? `<div class="soft" style="white-space:pre-wrap;margin-top:8px">${esc(labFocusText())}</div>` : '<div class="empty">Tap Analyze: the coach reads your latest labs with your blood pressure and Garmin data and ranks what to work on.</div>'}
+      ${S.chatError && S.busy === '' && S.lastMode === 'labfocus' ? `<div class="small" style="color:var(--amber);margin-top:6px">${esc(S.chatError)}</div>` : ''}</div>` : ''}
     <div class="card"><div class="eyebrow">Add a lab report</div><p class="soft small">PDF or photo of the report. Results are read by Claude, then you confirm each value. The file itself is not stored.</p>
       <label for="lab-file">Lab report</label><input id="lab-file" type="file" accept="application/pdf,image/*"></div>
     ${ls.length ? `<div class="card"><div class="row"><div><div class="big">${ls.length} <span class="small muted">markers</span></div><div class="small muted">${dates.length} draw${dates.length > 1 ? 's' : ''} · latest ${esc(dates.at(-1))}</div></div>
@@ -140,7 +146,7 @@ export function install(c) {
       return `<div class="item" style="display:block"><div class="row"><span>${esc(l.marker)}</span><span class="num" style="color:${SC[labStatus(l)]}">${esc(+l.value)} <span class="small muted">${esc(l.unit)}${d == null ? '' : ` · ${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${esc(Math.abs(+d.toFixed(2)))}`}</span></span></div>${labBar(l)}<div class="small muted" style="margin-top:6px">${esc(l.ref_text ? 'Lab range ' + l.ref_text : 'No range printed')} · ${esc(l.drawn_on)}</div></div>`;
     }).join('')}</div>
     <div class="card"><button class="btn ghost block" data-lab-del="${esc(dates.at(-1))}">Delete the ${esc(dates.at(-1))} draw</button></div>` : '<div class="card"><div class="empty">No lab results yet.</div></div>'}
-    <div class="note">This screen shows what your lab printed and how it changed. It does not interpret results. Ask your doctor about anything out of range.</div>`;
+    <div class="note">Ranges are your lab's own. The focus list is an AI reading of your numbers, not a diagnosis; take it to your doctor, especially anything out of range.</div>`;
   };
 
   // ---------- challenge ----------
@@ -230,9 +236,9 @@ export function install(c) {
 
   // ---------- coach ----------
   VIEWS.coach = () => `<div class="topbar"><div class="h1">Coach</div><span class="small muted">${S.settings.last_garmin_sync ? 'Data synced ' + new Date(S.settings.last_garmin_sync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</span></div>
-    <div class="pills"><button class="pill" data-ask="brief">Morning brief</button><a class="pill" href="#weekly" style="display:flex;align-items:center;text-decoration:none">Weekly report</a></div>
+    <div class="pills"><button class="pill" data-ask="brief">Read my blood pressure</button><button class="pill" data-ask="labfocus">Lab focus</button></div>
     <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px;padding-bottom:70px">
-      ${S.chat.length ? S.chat.map((m) => `<div style="align-self:${m.role === 'user' ? 'flex-end' : 'flex-start'};max-width:88%;background:${m.role === 'user' ? 'var(--accent-d)' : 'var(--card)'};border-radius:16px;padding:10px 14px;white-space:pre-wrap">${m.kind !== 'chat' && m.role === 'assistant' ? `<div class="eyebrow" style="color:var(--accent)">${esc({ brief: 'Morning brief', meal: 'Next meal', weekly: 'Weekly summary', food: 'Meal logged' }[m.kind] || '')}</div>` : ''}${esc(m.content)}</div>`).join('') : '<div class="card"><div class="empty">Ask about your own data, e.g. "How did my sleep compare on days I played tennis?"</div></div>'}
+      ${S.chat.length ? S.chat.map((m) => `<div style="align-self:${m.role === 'user' ? 'flex-end' : 'flex-start'};max-width:88%;background:${m.role === 'user' ? 'var(--accent-d)' : 'var(--card)'};border-radius:16px;padding:10px 14px;white-space:pre-wrap">${m.kind !== 'chat' && m.role === 'assistant' ? `<div class="eyebrow" style="color:var(--accent)">${esc({ brief: 'Blood pressure read', labfocus: 'Lab focus', meal: 'Next meal', weekly: 'Weekly summary', food: 'Meal logged' }[m.kind] || '')}</div>` : ''}${esc(m.content)}</div>`).join('') : '<div class="card"><div class="empty">Ask about your blood pressure, Garmin data or labs, e.g. "Is my BP lower after nights with more sleep?"</div></div>'}
       ${S.busy && S.busy !== 'weekly' ? '<div class="muted small">Thinking…</div>' : ''}
       ${S.chatError ? `<div class="card" style="border:1px solid var(--amber)">${esc(S.chatError)}</div>` : ''}
     </div>
@@ -284,10 +290,11 @@ export function install(c) {
   }
 
   // ---------- extend existing screens ----------
-  const home0 = VIEWS.home, health0 = VIEWS.health;
-  VIEWS.home = () => home0().replace('<!--coach-->',
-    `<div class="card"><div class="row eyebrow"><span>Coach</span><a href="#coach" style="color:var(--muted);text-decoration:none">›</a></div><div class="pills" style="margin-top:8px"><button class="pill primary" data-ask="brief">Morning brief</button><a class="pill" href="#weekly" style="display:flex;align-items:center;text-decoration:none">Weekly report</a></div></div>`);
-  VIEWS.health = () => health0().replace('<a class="card" href="#history"', bpCard() + `<a class="card" href="#labs" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit"><span>Labs <span class="small muted">· ${latestLabs().length} markers</span></span><span class="muted">›</span></a><a class="card" href="#history"`);
+  const home0 = VIEWS.home;
+  VIEWS.home = () => home0().replace('<!--estimate-->', bpCard()).replace('<!--coach-->',
+    `<div class="card"><div class="row eyebrow"><span>Coach</span><a href="#coach" style="color:var(--muted);text-decoration:none">›</a></div><div class="pills" style="margin-top:8px"><button class="pill primary" data-ask="brief">Read my blood pressure</button><a class="pill" href="#labs" style="display:flex;align-items:center;text-decoration:none">Lab focus</a></div></div>`);
+  // Screens retired when the app narrowed to blood pressure, coach and labs (their data is kept).
+  for (const v of ['more', 'weekly', 'challenge']) delete VIEWS[v];
 
   // ---------- events ----------
   document.addEventListener('click', async (ev) => {

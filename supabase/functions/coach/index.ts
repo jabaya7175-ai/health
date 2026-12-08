@@ -11,7 +11,8 @@ const CORS = {
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
-const BASE = `You are the coach inside Joshua's private health app. You see his own data as JSON (Garmin band metrics, cuff blood pressure, weight, nicotine, labs, Whoop history baselines). Food and drinks are not tracked; do not ask about or estimate meals, calories, water, caffeine or alcohol.
+const BASE = `You are the coach inside Joshua's private health app, which now centres on his blood pressure. You see his own data as JSON: cuff blood-pressure readings with his notes (timing, medication, confounders), Garmin band metrics (sleep, HRV, resting heart rate, stress, Body Battery, workouts), lab results, and a Whoop history baseline. Food and drinks are not tracked; do not ask about or estimate meals or calories.
+Read blood pressure the way a careful clinician would: morning averages over single readings, two readings a sitting, and readings his notes mark as confounded (nicotine, caffeine, exercise, missed or late medication) weighed less. Connect BP to his Garmin nights only when the numbers support it, and say how many days it rests on.
 Rules:
 - Be direct and brief. Lead with the answer. Cite his actual numbers and say how many days or readings a claim rests on. If the data is too thin to say, say so.
 - Never invent data. If a field is missing from the JSON, it was not recorded.
@@ -22,7 +23,8 @@ Rules:
 
 const MODES: Record<string, { sys: string; max: number; json?: boolean }> = {
   chat: { sys: BASE, max: 900 },
-  brief: { sys: BASE + `\nWrite today's morning brief in 3-5 sentences: how last night looks against his baseline, and what that means for today's training. End with one concrete suggestion.`, max: 500 },
+  brief: { sys: BASE + `\nRead his blood pressure in 4-6 sentences: the latest readings and the 7- and 30-day morning averages with their AHA category, the direction of travel, what his notes and last night's Garmin data suggest about the latest numbers, and one concrete thing to do today. Flag anything that should go to his doctor.`, max: 600 },
+  labfocus: { sys: BASE + `\nFrom his latest lab results (with previous values where given), his blood pressure and his Garmin data, list the 3-5 things he should focus on, most important first. Out-of-range markers first, then ones near a limit or moving the wrong way. For each: the marker and number, why it matters for him in one sentence (link to his blood pressure where it genuinely relates), one concrete action, and what to ask his doctor. If his labs look fine, say so plainly. Under 220 words. This is not a diagnosis.`, max: 900 },
   meal: { sys: BASE + `\nSuggest his next meal: name the meal slot, give kcal and protein for it from what remains today (leave room for later meals if it is early), then one concrete meal with portions, preferring foods he has logged before, plus one alternative. 5 lines at most.`, max: 500 },
   weekly: { sys: BASE + `\nWrite his weekly summary from the weekly numbers given: 3 things that went well or badly with the numbers, the 1-2 clearest patterns (with sample sizes), and one focus for next week. Under 180 words.`, max: 700 },
   food: { sys: `You estimate nutrition from a meal photo for a personal food log. Return ONLY a JSON object: {"name": short meal name, "items": [{"name", "portion"}], "kcal": number, "protein_g": number, "carbs_g": number, "fat_g": number, "confidence": "low"|"medium"|"high", "note": one short sentence on the biggest uncertainty}. Estimate portions from visible scale cues; assume typical cooking oil. If the image is not food, return {"error": "not food"}.`, max: 700, json: true },
@@ -54,7 +56,7 @@ Deno.serve(async (req) => {
   } else {
     const hist = (b.messages ?? []).slice(-12).filter((x) => (x.role === "user" || x.role === "assistant") && typeof x.content === "string" && x.content).map((x) => ({ role: x.role, content: x.content.slice(0, 4000) }));
     while (hist.length && hist[0].role !== "user") hist.shift();
-    const ask = mode === "chat" ? null : { brief: "Give me this morning's brief.", meal: "What should my next meal be?", weekly: "Give me my weekly summary." }[mode]!;
+    const ask = mode === "chat" ? null : { brief: "Read my blood pressure.", labfocus: "What should I focus on from my labs?", meal: "What should my next meal be?", weekly: "Give me my weekly summary." }[mode]!;
     if (ask) { hist.length = 0; hist.push({ role: "user", content: ask }); }
     if (!hist.length) return json({ error: "Nothing to answer." }, 400);
     const last = hist[hist.length - 1];

@@ -12,7 +12,7 @@
 <title>Health</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=26">
+<link rel="stylesheet" href="styles.css?v=28">
 </head>
 <body>
 <div id="app">
@@ -38,11 +38,11 @@
   </main>
 
   <nav id="tabs" hidden>
-    <a href="#home" data-tab="home">Home</a>
-    <a href="#health" data-tab="health">Health</a>
-    <button id="fab" aria-label="Log something">+</button>
+    <a href="#home" data-tab="home">BP</a>
     <a href="#coach" data-tab="coach">Coach</a>
-    <a href="#more" data-tab="more">More</a>
+    <button id="fab" aria-label="Log blood pressure">+</button>
+    <a href="#labs" data-tab="labs">Labs</a>
+    <a href="#settings" data-tab="settings">Settings</a>
   </nav>
 
   <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
@@ -53,6 +53,6 @@
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
 </div>
-<script type="module" src="app.js?v=26"></script>
+<script type="module" src="app.js?v=28"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
-import { install } from './features.js?v=26';
+import { install } from './features.js?v=28';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=26') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=28') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -270,6 +270,63 @@ function timeline(d, m, wkts, es) {
     <g fill="#8A949E" font-size="10"><text x="0" y="58">12a</text><text x="${X(6)}" y="58" text-anchor="middle">6a</text><text x="${X(12)}" y="58" text-anchor="middle">12p</text><text x="${X(18)}" y="58" text-anchor="middle">6p</text><text x="${W}" y="58" text-anchor="end">12a</text></g></svg>`;
 }
 
+
+const GEAR = `<a href="#settings" class="icon-btn gear" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>`;
+// ---------- blood pressure (home) ----------
+// AHA categories for a single reading.
+function bpCat(sys, dia) {
+  if (sys >= 180 || dia >= 120) return ['Severe', '#E5484D'];
+  if (sys >= 140 || dia >= 90) return ['Stage 2', '#E5484D'];
+  if (sys >= 130 || dia >= 80) return ['Stage 1', 'var(--amber)'];
+  if (sys >= 120) return ['Elevated', 'var(--amber)'];
+  return ['Normal', 'var(--accent)'];
+}
+function viewBP() {
+  const bp = bpEntries(), last = bp.at(-1), t = todayStr();
+  const morningAvg = (days) => { const xs = bp.filter((e) => entryDay(e) > addDays(t, -days) && new Date(e.logged_at).getHours() < 11); return xs.length ? { s: mean(xs.map((e) => +e.systolic)), d: mean(xs.map((e) => +e.diastolic)), n: xs.length } : null; };
+  const a7 = morningAvg(7), a30 = morningAvg(30);
+  const crisis = bp.slice(-3).some((e) => e.systolic >= 180 || e.diastolic >= 120);
+  const g = metricsFor(t), gm = g?.source === 'garmin' ? g : null, hb = gm ? baseline('hrv_ms', t, 30, 'garmin') : { m: null };
+  const cell = (k, v, sub) => `<div><div class="small muted">${k}</div><div class="num" style="font-size:17px;margin-top:4px">${v}</div><div class="small muted">${sub}</div></div>`;
+  const avg = (a, label) => `<div><div class="big" style="font-size:26px">${a ? `${Math.round(a.s)}/${Math.round(a.d)}` : '—'}</div><div class="small muted">${label}${a ? ` · ${a.n} readings` : ''}</div></div>`;
+  const cat = last ? bpCat(+last.systolic, +last.diastolic) : null;
+  return `
+  <div class="topbar home">
+    <button class="small muted sync" data-sync="2" aria-label="Sync with Garmin now"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>${syncLabel() || 'Sync'}</span></button>
+    <div class="daynav"><span class="d">BLOOD PRESSURE</span></div>
+    <span></span>
+  </div>
+  ${syncNote()}
+  ${crisis ? `<div class="card" style="border:1px solid #E5484D"><div class="h2" style="color:#FF8A8D">Reading at or above 180/120</div><div class="soft small">Re-check after 5 minutes seated. If it stays there, or you have chest pain, shortness of breath, or vision or speech changes, call 911. Otherwise contact your doctor today.</div></div>` : ''}
+  <div class="card">
+    <div class="row eyebrow"><span>Latest reading</span>${last ? `<span>${esc(new Date(last.logged_at).toLocaleDateString([], { month: 'short', day: 'numeric' }))} · ${esc(timeOf(last.logged_at))}</span>` : ''}</div>
+    <div class="row" style="margin-top:6px;align-items:center">
+      <div><div class="big" style="font-size:44px">${last ? `${last.systolic}/${last.diastolic}` : '—'}</div>
+        <div class="small muted">${last?.pulse ? `pulse ${last.pulse} · ` : ''}${cat ? `<span style="color:${cat[1]}">${cat[0]}</span>` : 'No readings yet'}</div></div>
+      <button class="btn primary" data-open="bp" style="height:44px;padding:0 16px">Log reading</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="eyebrow">Morning average</div>
+    <div class="grid2" style="margin-top:8px">${avg(a7, '7 days')}${avg(a30, '30 days')}</div>
+    <div style="margin-top:10px">${line([bp.slice(-30).map((e) => e.systolic), bp.slice(-30).map((e) => e.diastolic)])}</div>
+    <div class="small muted">Green systolic, blue diastolic · last ${Math.min(30, bp.length)} readings. Categories follow the AHA single-reading cut-offs; your doctor judges averages, not one reading.</div>
+  </div>
+  <div class="card">
+    <div class="row eyebrow"><span>Last night · Garmin</span><span>${gm ? '' : 'no data yet'}</span></div>
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:10px">
+      ${cell('Sleep', gm?.asleep_min != null ? hm(gm.asleep_min) : '—', gm?.sleep_performance_pct != null ? `score ${fmt(gm.sleep_performance_pct)}` : '')}
+      ${cell('HRV', gm?.hrv_ms != null ? `${fmt(gm.hrv_ms)}` : '—', hb.m ? `avg ${fmt(hb.m)}` : 'ms')}
+      ${cell('Resting HR', gm?.rhr_bpm != null ? fmt(gm.rhr_bpm) : '—', 'bpm')}
+      ${cell('Battery', gm?.body_battery_high != null ? fmt(gm.body_battery_high) : '—', gm?.stress_avg != null ? `stress ${fmt(gm.stress_avg)}` : '')}
+    </div>
+  </div>
+  <!--estimate-->
+  <!--coach-->
+  <div class="row" style="margin-top:18px"><div class="h1">Readings</div><span class="small muted">${bp.length || ''}</span></div>
+  <div class="card list">${bp.slice(-30).reverse().map(entryRow).join('') || '<div class="empty">Take 2 readings each morning: seated 5 minutes, same arm, before coffee or nicotine. Tap Log reading.</div>'}</div>`;
+}
+
 function viewHealth() {
   const m = latestMetrics();
   const vit = [['RESP', 'resp_rate', 1, ''], ['SPO₂', 'spo2_pct', 0, '%'], ['RHR', 'rhr_bpm', 0, ''], ['HRV', 'hrv_ms', 0, ''], ['TEMP', 'skin_temp_c', 1, '°']];
@@ -386,13 +443,7 @@ function viewSettings() {
   const st = S.settings, phone = !!garminBridge();
   const f = (k, l, step = 1) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" type="number" inputmode="decimal" step="${step}" value="${esc(st[k])}">`;
   return `
-  <div class="topbar"><div class="h1">Settings</div><a href="#home" class="muted" style="padding:12px 0">Done</a></div>
-  <form class="card" id="settings-form">
-    <div class="eyebrow">Daily targets</div>
-    ${f('steps_target', 'Steps')}
-    <label for="s-quick">Quick-log pills (comma separated, in order)</label><input id="s-quick" name="quick" value="${esc(quickItems().join(', '))}">
-    <button class="btn primary block" style="margin-top:14px">Save</button>
-  </form>
+  <div class="topbar"><div class="h1">Settings</div><span></span></div>
   <div class="card">
     <div class="eyebrow">Garmin</div>
     <p class="soft small">Last sync: ${S.settings.last_garmin_sync ? esc(new Date(S.settings.last_garmin_sync).toLocaleString()) : 'never'}. The app syncs when you open it and every 5 minutes while it is open.</p>
@@ -412,19 +463,13 @@ function viewSettings() {
     ${S.garminKey ? `<p class="small">Key saved on this iPhone.</p><button class="btn ghost" data-gkey-clear>Remove key</button>`
       : `<form id="gkey-form"><label for="gkey">Personal API key (from Garmin Connect › Settings › Personal API Key)</label><input id="gkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn primary block" style="margin-top:8px">Save key on this iPhone</button></form>`}
   </div>` : ''}
-  <div class="card">
-    <div class="eyebrow">Import Whoop history</div>
-    <p class="soft small">In the Whoop app: More › App Settings › Data Export. Pick the .zip you receive (or its CSV files). Re-importing updates rows instead of duplicating them.</p>
-    <label for="whoop-file">Whoop export</label><input id="whoop-file" type="file" accept=".zip,.csv" multiple>
-    <p id="import-status" class="small muted" role="status"></p>
-  </div>
   <div class="card"><div class="eyebrow">Change password</div>${pwForm('New password (at least 8 characters)')}</div>
   <div class="card"><div class="small muted">Signed in as ${esc(S.user?.email)}</div><button class="btn ghost block" id="signout" style="margin-top:10px">Sign out</button></div>`;
 }
 
 // ---------- log sheet ----------
 // Food, drinks and workouts are not logged here: workouts come from Garmin, and food/drink tracking was dropped.
-const LOG_KINDS = { bp: 'Blood pressure', weight: 'Weight', vice: 'Nicotine', note: 'Note' };
+const LOG_KINDS = { bp: 'Blood pressure' };
 const HIDDEN_KINDS = ['food', 'drink', 'activity'];
 const quickItems = () => { const v = (S.settings?.quick_items || []).filter((q) => (QUICK[q]?.kind || (catOf(q) === 'nicotine' ? 'vice' : 'drink')) === 'vice'); return v.length ? v : ['Nicotine pouch']; };
 function nowLocalInput(d) {
@@ -450,7 +495,8 @@ function sheetForm(kind) {
 function openSheet(kind = 'bp') {
   $('#sheet').hidden = false;
   $('#sheet-title').textContent = 'Log';
-  $('#sheet-body').innerHTML = `<div class="tabs-k">${Object.entries(LOG_KINDS).map(([k, l]) => `<button class="pill ${k === kind ? 'on' : ''}" data-kind-tab="${k}">${l}</button>`).join('')}</div>${sheetForm(kind)}`;
+  $('#sheet-title').textContent = 'Blood pressure';
+  $('#sheet-body').innerHTML = sheetForm('bp');
 }
 const closeSheet = () => { $('#sheet').hidden = true; };
 
@@ -547,7 +593,7 @@ async function garminSync(days = 7, quiet = true) {
 }
 
 // ---------- routing & events ----------
-const VIEWS = { home: viewHome, health: viewHealth, trends: viewTrends, history: viewHistory, settings: viewSettings };
+const VIEWS = { home: viewBP, settings: viewSettings };
 const ctx = { S, sb, $, esc, fmt, mean, addDays, todayStr, ymd, entryDay, entriesOn, countCat, catOf, metricsFor, bpEntries, line, bars, donut, VIEWS, render, toast, insertEntry };
 install(ctx);
 function render() {
@@ -564,8 +610,9 @@ function pushWidget() {
   if (!h || !S.settings || !S.daily.length) return;
   const d = todayStr(), m = metricsFor(d), g = m?.source === 'garmin' ? m : null, num = (v) => (v == null ? null : +v);
   const sleepPct = num(m?.sleep_performance_pct), batt = num(g?.body_battery_high), strain = g ? garminStrain(g, d) : num(m?.day_strain);
-  const bp = bpEntries().at(-1), wts = S.entries.filter((e) => e.kind === 'weight' && e.weight_lb), w = wts.at(-1);
-  const w7 = mean(wts.filter((e) => entryDay(e) > addDays(d, -7)).map((e) => +e.weight_lb));
+  const bp = bpEntries().at(-1);
+  const am7 = bpEntries().filter((e) => entryDay(e) > addDays(d, -7) && new Date(e.logged_at).getHours() < 11);
+  const bp7 = am7.length ? { s: mean(am7.map((e) => +e.systolic)), d: mean(am7.map((e) => +e.diastolic)), n: am7.length } : null;
   const hb = m ? baseline('hrv_ms', d, 30, m.source) : { m: null };
   const short = (iso) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const on = m?.sleep_onset && localDate(m.sleep_onset), wk = m?.wake_time && localDate(m.wake_time);
@@ -578,12 +625,12 @@ function pushWidget() {
       { label: 'Strain', value: strain == null ? '—' : strain.toFixed(1), frac: strain == null ? null : strain / 21, color: 'amber' },
     ],
     stats: [
+      { label: 'Blood pressure', value: bp ? `${bp.systolic}/${bp.diastolic}` : '—', sub: bp ? short(bp.logged_at) : '' },
+      { label: 'BP 7-day AM', value: bp7 ? `${Math.round(bp7.s)}/${Math.round(bp7.d)}` : '—', sub: bp7 ? `${bp7.n} readings` : '' },
       { label: 'Asleep', value: hm(m?.asleep_min), sub: on && wk ? `${clock(on)} – ${clock(wk)}` : '' },
       { label: 'HRV', value: m?.hrv_ms == null ? '—' : `${Math.round(m.hrv_ms)} ms`, sub: hb.m ? `30-day avg ${Math.round(hb.m)}` : '' },
       { label: 'Resting HR', value: m?.rhr_bpm == null ? '—' : `${Math.round(m.rhr_bpm)} bpm`, sub: '' },
       { label: 'Stress', value: g?.stress_avg == null ? '—' : String(Math.round(g.stress_avg)), sub: g?.stress_avg == null ? '' : 'avg today' },
-      { label: 'Blood pressure', value: bp ? `${bp.systolic}/${bp.diastolic}` : '—', sub: bp ? short(bp.logged_at) : '' },
-      { label: 'Weight', value: w ? `${fmt(w.weight_lb, 1)} lb` : '—', sub: w7 ? `7-day ${fmt(w7, 1)}` : '' },
     ],
     steps: g?.steps == null ? null : Math.round(g.steps), stepsGoal: +S.settings.steps_target || 9000,
   };
@@ -665,7 +712,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=26');
+    const { importWhoop } = await import('./importer.js?v=28');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
