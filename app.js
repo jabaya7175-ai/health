@@ -1,7 +1,7 @@
-import { install } from './features.js?v=21';
+import { install } from './features.js?v=22';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=21') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=22') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -207,7 +207,7 @@ const cap = (s) => String(s).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperC
 function greet() { const h = new Date().getHours(); return h < 12 ? 'Morning, Joshua.' : h < 18 ? 'Afternoon, Joshua.' : 'Evening, Joshua.'; }
 function entryRow(e) {
   const v = e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : e.kind === 'weight' ? `${fmt(e.weight_lb, 1)} lb` : e.kcal ? `${Math.round(e.kcal)} kcal` : (+e.amount > 1 ? `×${+e.amount}` : '');
-  return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(timeOf(e.logged_at))} · ${esc(e.kind)}</div></div><div class="row"><span class="num small">${esc(v)}</span><button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button></div></div>`;
+  return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(timeOf(e.logged_at))} · ${esc(e.kind)}${e.source === 'garmin' ? ' · from Garmin' : ''}</div></div><div class="row"><span class="num small">${esc(v)}</span>${e.source === 'garmin' ? '' : `<button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button>`}</div></div>`;
 }
 const clock = (t) => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const localDate = (v) => new Date(String(v).replace(' ', 'T').slice(0, 19));
@@ -513,7 +513,7 @@ async function garminSync(days = 7, quiet = true) {
     S.syncErr = null;
     await loadAll();
     const bad = Object.entries(data.endpoints || {}).filter(([, v]) => !String(v).startsWith('HTTP 200')).map(([k, v]) => `${k} ${v}`);
-    const msg = `Garmin: ${data.days} days, ${data.workouts} workouts.` + (bad.length ? ` Problems: ${bad.join(', ')}` : '') + (data.errors?.length ? ` ${data.errors.join('; ')}` : '');
+    const msg = `Garmin: ${data.days} days, ${data.workouts} workouts${data.bp ? `, ${data.bp} BP readings` : ""}.` + (bad.length ? ` Problems: ${bad.join(', ')}` : '') + (data.errors?.length ? ` ${data.errors.join('; ')}` : '');
     if (st) st.textContent = msg; else if (!quiet || bad.length) toast(msg);
   } catch (e) {
     S.syncFailAt = Date.now(); S.syncErr = e.message;
@@ -592,7 +592,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=21');
+    const { importWhoop } = await import('./importer.js?v=22');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
