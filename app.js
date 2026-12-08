@@ -1,7 +1,7 @@
-import { install } from './features.js?v=37';
+import { install } from './features.js?v=38';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=37') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=38') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -681,7 +681,7 @@ function pushWidget() {
       const c = bp ? bpCat(+bp.systolic, +bp.diastolic) : null, tone = { Normal: 'green', Elevated: 'amber', 'Stage 1': 'amber', 'Stage 2': 'red', Severe: 'red' };
       return {
         latest: bp ? { value: `${bp.systolic}/${bp.diastolic}`, sub: `${short(bp.logged_at)} · ${timeOf(bp.logged_at)}${bp.pulse ? ` · pulse ${bp.pulse}` : ''}`, cat: c[0], color: tone[c[0]] } : null,
-        avg7: am(7), avg30: am(30),
+        avg7: am(7), avg30: am(30), estimate: (() => { try { return ctx.estimateNow?.() || null; } catch { return null; } })(),
         series: all.slice(-14).map((e) => [+e.systolic, +e.diastolic]),
       };
     })(),
@@ -775,7 +775,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=37');
+    const { importWhoop } = await import('./importer.js?v=38');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;

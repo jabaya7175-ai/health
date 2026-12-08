@@ -335,6 +335,12 @@ export function install(c) {
     });
     return out;
   }
+  // For the home-screen widget: the latest half-hour estimate.
+  c.estimateNow = () => {
+    const m = dayModel(), p = m.slots?.at(-1);
+    if (!p) return null;
+    return { label: 'Estimate now', value: `${Math.round(p.sys)}/${Math.round(p.dia)}`, sub: `±${m.pm} · ${new Date(Math.min(Date.now(), p.ms + SLOT / 2)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` };
+  };
   function dayChart(m) {
     const W = 340, H = 120, X = (ms) => { const d = new Date(ms); return ((d.getHours() + d.getMinutes() / 60) / 24) * W; };
     const pts = m.slots, t0 = new Date(); t0.setHours(0, 0, 0, 0);
