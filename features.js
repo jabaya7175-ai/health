@@ -13,7 +13,7 @@ export function install(c) {
     const [labs, chat, hr] = await Promise.all([
       sb.from('labs').select('*').order('drawn_on', { ascending: true }).limit(3000),
       sb.from('coach_messages').select('*').order('created_at', { ascending: false }).limit(60),
-      sb.from('hr_30').select('ts,hr,stress,bb,resp,steps').gte('ts', hrSince).order('ts', { ascending: true }).limit(5000),
+      sb.from('hr_30').select('ts,hr').gte('ts', hrSince).order('ts', { ascending: true }).limit(5000),
     ]);
     S.labs = labs.data || []; S.chat = (chat.data || []).reverse(); S.hr = hr.data || [];
   };
@@ -282,7 +282,7 @@ export function install(c) {
     const k = Math.floor(ms / SLOT) * SLOT, a = slotIdx.get(k), b = slotIdx.get(k - SLOT);
     if (!a && !b) return null;
     const av = (f) => { const v = [a?.[f], b?.[f]].filter((x) => x != null).map(Number); return v.length ? mean(v) : null; };
-    return { hr: av('hr'), stress: av('stress'), bb: av('bb'), resp: av('resp'), steps: a?.steps != null || b?.steps != null ? (+a?.steps || 0) + (+b?.steps || 0) : null };
+    return { hr: av('hr') };
   }
   const hrAt = (ms) => slotAt(ms)?.hr ?? null;
   function restingOn(ms) {
@@ -299,13 +299,15 @@ export function install(c) {
     const prev = S.daily.filter((r) => r.source === 'garmin' && r.date < d && r.date >= addDays(d, -30) && r[field] != null).map((r) => +r[field]);
     return prev.length >= 3 ? +v - mean(prev) : null;
   }
+  const num = (v) => (v == null || !Number.isFinite(+v) ? null : +v);
   // Each candidate input, from the situation at a moment (c).
   const CANDS = [
     { k: 'hr', label: 'heart rate', f: (c) => (c.s?.hr != null && c.rhr != null ? c.s.hr - c.rhr : null) },
-    { k: 'stress', label: 'stress', f: (c) => c.s?.stress ?? null },
-    { k: 'bb', label: 'body battery', f: (c) => c.s?.bb ?? null },
-    { k: 'resp', label: 'breathing rate', f: (c) => c.s?.resp ?? null },
-    { k: 'steps', label: 'steps in the last hour', f: (c) => c.s?.steps ?? null },
+    // Garmin's Personal API gives stress, body battery, breathing and steps only as daily summaries (no all-day timelines).
+    { k: 'stress', label: 'yesterday’s stress', f: (c) => num(garmin(addDays(c.d, -1))?.stress_avg) },
+    { k: 'bb', label: 'morning body battery', f: (c) => num(c.g?.body_battery_high) },
+    { k: 'resp', label: 'overnight breathing rate', f: (c) => num(c.g?.resp_rate) },
+    { k: 'steps', label: 'yesterday’s steps', f: (c) => { const v = num(garmin(addDays(c.d, -1))?.steps); return v == null ? null : v / 1000; } },
     { k: 'workout', label: 'time since a workout', f: (c) => c.sinceWorkout },
     { k: 'sleep', label: 'last night’s sleep', f: (c) => (c.g?.asleep_min != null ? c.g.asleep_min / 60 : null) },
     { k: 'sleepScore', label: 'sleep score', f: (c) => (c.g?.sleep_performance_pct != null ? +c.g.sleep_performance_pct : null) },
@@ -385,7 +387,7 @@ export function install(c) {
       const ms = Date.parse(r.ts) + SLOT / 2, x = featuresAt(ms, ds, 0), over = out.usual != null && x.hr != null ? x.hr - out.usual : 0;
       let sys = out.fS(x.f), dia = out.fD(x.f);
       if (dia > sys - 20) dia = sys - 20;
-      return { ms, hr: x.hr, stress: x.f.stress, over, sys, dia, up: over >= 15 };
+      return { ms, hr: x.hr, over, sys, dia, up: over >= 15 };
     });
     return (memo = { key, m: out }).m;
   }
@@ -421,7 +423,7 @@ export function install(c) {
     const using = m.using.length ? ` Using: ${m.using.join(', ')}.` : ' No Garmin input has improved it yet, so the line stays at your average.';
     const tested = m.tested.length ? ` Tested, not helping yet: ${m.tested.join(', ')}.` : '';
     const waiting = m.waiting.length ? ` Waiting for more readings with: ${m.waiting.join(', ')}.` : '';
-    const list = m.slots.slice(-12).reverse().map((p) => `<div class="item"><div><div>${esc(clock(p.ms - SLOT / 2))}</div><div class="small muted">HR ${p.hr == null ? '—' : Math.round(p.hr)}${p.stress != null ? ` · stress ${Math.round(p.stress)}` : ''}${p.up ? ` · <span style="color:var(--amber)">raised +${Math.round(p.over)}</span>` : ''}</div></div><span class="num small">${Math.round(p.sys)}/${Math.round(p.dia)}</span></div>`).join('');
+    const list = m.slots.slice(-12).reverse().map((p) => `<div class="item"><div><div>${esc(clock(p.ms - SLOT / 2))}</div><div class="small muted">HR ${p.hr == null ? '—' : Math.round(p.hr)}${p.up ? ` · <span style="color:var(--amber)">raised +${Math.round(p.over)}</span>` : ''}</div></div><span class="num small">${Math.round(p.sys)}/${Math.round(p.dia)}</span></div>`).join('');
     return `<div class="card">
       <div class="row eyebrow"><span>Estimated blood pressure · today</span><span>${now ? `as of ${esc(clock(Math.min(Date.now(), now.ms + SLOT / 2)))}` : ''}</span></div>
       ${now ? `<div class="row" style="margin-top:6px;align-items:flex-end"><div class="big">${Math.round(now.sys)}/${Math.round(now.dia)} <span class="small muted">±${m.pm}</span></div>
