@@ -1,7 +1,7 @@
-import { install } from './features.js?v=29';
+import { install } from './features.js?v=30';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=29') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=30') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -463,6 +463,12 @@ function viewSettings() {
     ${S.garminKey ? `<p class="small">Key saved on this iPhone.</p><button class="btn ghost" data-gkey-clear>Remove key</button>`
       : `<form id="gkey-form"><label for="gkey">Personal API key (from Garmin Connect › Settings › Personal API Key)</label><input id="gkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn primary block" style="margin-top:8px">Save key on this iPhone</button></form>`}
   </div>` : ''}
+  <div class="card">
+    <div class="eyebrow">Whoop history</div>
+    <p class="soft small">${S.daily.filter((r) => r.source === 'whoop').length} nights imported. To add a newer export: in the Whoop app go to More › App Settings › Data Export, then pick the .zip you receive (or its CSV files). Re-importing updates nights instead of duplicating them.</p>
+    <label for="whoop-file">Whoop export</label><input id="whoop-file" type="file" accept=".zip,.csv" multiple>
+    <p id="import-status" class="small muted" role="status"></p>
+  </div>
   <div class="card"><div class="eyebrow">Change password</div>${pwForm('New password (at least 8 characters)')}</div>
   <div class="card"><div class="small muted">Signed in as ${esc(S.user?.email)}</div><button class="btn ghost block" id="signout" style="margin-top:10px">Sign out</button></div>`;
 }
@@ -607,7 +613,7 @@ function render() {
 // Home-screen widget (iPhone app only): hand the shell a small summary of today; it keeps it for the widget.
 function pushWidget() {
   const h = !DEMO && window.webkit?.messageHandlers?.widget;
-  if (!h || !S.settings || !S.daily.length) return;
+  if (!h || !S.settings) return;
   const d = todayStr(), m = metricsFor(d), g = m?.source === 'garmin' ? m : null, num = (v) => (v == null ? null : +v);
   const sleepPct = num(m?.sleep_performance_pct), batt = num(g?.body_battery_high), strain = g ? garminStrain(g, d) : num(m?.day_strain);
   const bp = bpEntries().at(-1);
@@ -633,6 +639,20 @@ function pushWidget() {
       { label: 'Stress', value: g?.stress_avg == null ? '—' : String(Math.round(g.stress_avg)), sub: g?.stress_avg == null ? '' : 'avg today' },
     ],
     steps: g?.steps == null ? null : Math.round(g.steps), stepsGoal: +S.settings.steps_target || 9000,
+    bp: (() => {
+      const all = bpEntries(), am = (n) => { const xs = all.filter((e) => entryDay(e) > addDays(d, -n) && new Date(e.logged_at).getHours() < 11); return xs.length ? { value: `${Math.round(mean(xs.map((e) => +e.systolic)))}/${Math.round(mean(xs.map((e) => +e.diastolic)))}`, sub: `${xs.length} reading${xs.length > 1 ? 's' : ''}` } : null; };
+      const c = bp ? bpCat(+bp.systolic, +bp.diastolic) : null, tone = { Normal: 'green', Elevated: 'amber', 'Stage 1': 'amber', 'Stage 2': 'red', Severe: 'red' };
+      return {
+        latest: bp ? { value: `${bp.systolic}/${bp.diastolic}`, sub: `${short(bp.logged_at)} · ${timeOf(bp.logged_at)}${bp.pulse ? ` · pulse ${bp.pulse}` : ''}`, cat: c[0], color: tone[c[0]] } : null,
+        avg7: am(7), avg30: am(30),
+        series: all.slice(-14).map((e) => [+e.systolic, +e.diastolic]),
+      };
+    })(),
+    night: [
+      { label: 'Sleep', value: hm(m?.asleep_min), sub: sleepPct == null ? '' : `score ${Math.round(sleepPct)}` },
+      { label: 'HRV', value: m?.hrv_ms == null ? '—' : `${Math.round(m.hrv_ms)} ms`, sub: hb.m ? `avg ${Math.round(hb.m)}` : '' },
+      { label: 'Resting HR', value: m?.rhr_bpm == null ? '—' : `${Math.round(m.rhr_bpm)} bpm`, sub: '' },
+    ],
   };
   const key = JSON.stringify({ ...snap, at: '' });
   if (key === pushWidget.last) return;
@@ -712,7 +732,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=29');
+    const { importWhoop } = await import('./importer.js?v=30');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
