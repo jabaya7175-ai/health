@@ -1,7 +1,7 @@
-import { install } from './features.js?v=23';
+import { install } from './features.js?v=24';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=23') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=24') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -531,6 +531,41 @@ function render() {
   try { $('#view').innerHTML = VIEWS[v](); } catch (err) { console.error(err); $('#view').innerHTML = `<div class="card">Something went wrong drawing this screen: ${esc(err.message)}</div>`; }
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === v));
   pinRings();
+  pushWidget();
+}
+// Home-screen widget (iPhone app only): hand the shell a small summary of today; it keeps it for the widget.
+function pushWidget() {
+  const h = !DEMO && window.webkit?.messageHandlers?.widget;
+  if (!h || !S.settings || !S.daily.length) return;
+  const d = todayStr(), m = metricsFor(d), g = m?.source === 'garmin' ? m : null, num = (v) => (v == null ? null : +v);
+  const sleepPct = num(m?.sleep_performance_pct), batt = num(g?.body_battery_high), strain = g ? garminStrain(g, d) : num(m?.day_strain);
+  const bp = bpEntries().at(-1), wts = S.entries.filter((e) => e.kind === 'weight' && e.weight_lb), w = wts.at(-1);
+  const w7 = mean(wts.filter((e) => entryDay(e) > addDays(d, -7)).map((e) => +e.weight_lb));
+  const hb = m ? baseline('hrv_ms', d, 30, m.source) : { m: null };
+  const short = (iso) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const on = m?.sleep_onset && localDate(m.sleep_onset), wk = m?.wake_time && localDate(m.wake_time);
+  const snap = {
+    v: 1, at: new Date().toISOString(), day: d, synced: syncLabel() || '',
+    rings: [
+      { label: 'Sleep', value: sleepPct == null ? '—' : `${Math.round(sleepPct)}%`, frac: sleepPct == null ? null : sleepPct / 100, color: 'blue' },
+      g ? { label: 'Battery', value: batt == null ? '—' : String(Math.round(batt)), frac: batt == null ? null : batt / 100, color: batt == null ? 'gray' : batt >= 60 ? 'green' : batt >= 30 ? 'amber' : 'red' }
+        : { label: 'Recovery', value: m?.recovery_pct == null ? '—' : `${Math.round(m.recovery_pct)}%`, frac: m?.recovery_pct == null ? null : m.recovery_pct / 100, color: 'green' },
+      { label: 'Strain', value: strain == null ? '—' : strain.toFixed(1), frac: strain == null ? null : strain / 21, color: 'amber' },
+    ],
+    stats: [
+      { label: 'Asleep', value: hm(m?.asleep_min), sub: on && wk ? `${clock(on)} – ${clock(wk)}` : '' },
+      { label: 'HRV', value: m?.hrv_ms == null ? '—' : `${Math.round(m.hrv_ms)} ms`, sub: hb.m ? `30-day avg ${Math.round(hb.m)}` : '' },
+      { label: 'Resting HR', value: m?.rhr_bpm == null ? '—' : `${Math.round(m.rhr_bpm)} bpm`, sub: '' },
+      { label: 'Stress', value: g?.stress_avg == null ? '—' : String(Math.round(g.stress_avg)), sub: g?.stress_avg == null ? '' : 'avg today' },
+      { label: 'Blood pressure', value: bp ? `${bp.systolic}/${bp.diastolic}` : '—', sub: bp ? short(bp.logged_at) : '' },
+      { label: 'Weight', value: w ? `${fmt(w.weight_lb, 1)} lb` : '—', sub: w7 ? `7-day ${fmt(w7, 1)}` : '' },
+    ],
+    steps: g?.steps == null ? null : Math.round(g.steps), stepsGoal: +S.settings.steps_target || 9000,
+  };
+  const key = JSON.stringify({ ...snap, at: '' });
+  if (key === pushWidget.last) return;
+  pushWidget.last = key;
+  try { h.postMessage(JSON.stringify(snap)); } catch {}
 }
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
 // Home rings: once they reach the top they pin there and shrink over the next 90px of scroll.
@@ -594,7 +629,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=23');
+    const { importWhoop } = await import('./importer.js?v=24');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
