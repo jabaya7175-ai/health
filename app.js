@@ -1,7 +1,7 @@
-import { install } from './features.js?v=38';
+import { install } from './features.js?v=39';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=38') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=39') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -285,6 +285,26 @@ function bpCat(sys, dia) {
   if (sys >= 120) return ['Elevated', 'var(--amber)'];
   return ['Normal', 'var(--accent)'];
 }
+// Each reading as a bar from diastolic (bottom) to systolic (top), filled with its AHA category colour and labelled
+// at both ends. The latest reading is bright; earlier ones are dimmed. Dashed lines mark the 130/80 goal.
+const CAT_FILL = { Normal: '#3DDC97', Elevated: '#F2A600', 'Stage 1': '#F47230', 'Stage 2': '#EC4647', Severe: '#EC4647' };
+function bpBars(list, W = 340) {
+  if (!list.length) return '';
+  const H = 170, top = 18, bot = 22, vals = list.flatMap((e) => [+e.systolic, +e.diastolic]).concat([130, 80]);
+  const lo = Math.min(...vals) - 6, hi = Math.max(...vals) + 6, Y = (v) => top + (1 - (v - lo) / (hi - lo)) * (H - top - bot);
+  const left = 28, step = (W - left) / list.length, bw = Math.min(26, step * 0.62);
+  const guide = (v) => `<line x1="${left}" x2="${W}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="#5B6670" stroke-dasharray="3 4"/><text x="${left - 4}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#8A949E">${v}</text>`;
+  const bars = list.map((e, i) => {
+    const s = +e.systolic, d = +e.diastolic, last = i === list.length - 1, x = left + step * i + (step - bw) / 2, cx = x + bw / 2;
+    const fill = CAT_FILL[bpCat(s, d)[0]], op = last ? 1 : 0.38;
+    return `<g opacity="${op}"><rect x="${x.toFixed(1)}" y="${Y(s).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(3, Y(d) - Y(s)).toFixed(1)}" rx="${Math.min(7, bw / 3).toFixed(1)}" fill="${fill}"/>
+      <text x="${cx.toFixed(1)}" y="${(Y(s) - 4).toFixed(1)}" text-anchor="middle" font-size="${last ? 12 : 10}" fill="#E8ECEF" font-family="JetBrains Mono, monospace">${s}</text>
+      <text x="${cx.toFixed(1)}" y="${(Y(d) + 12).toFixed(1)}" text-anchor="middle" font-size="${last ? 12 : 10}" fill="#E8ECEF" font-family="JetBrains Mono, monospace">${d}</text></g>`;
+  }).join('');
+  const day = (e) => new Date(e.logged_at).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const labels = list.map((e, i) => i === list.length - 1 || ((i === 0 || day(e) !== day(list[i - 1])) && i % Math.ceil(list.length / 5) === 0 && i < list.length - 2) ? `<text x="${(left + step * i + step / 2).toFixed(1)}" y="${H + 10}" text-anchor="middle" font-size="10" fill="#8A949E">${esc(i === list.length - 1 ? 'latest' : day(e))}</text>` : '').join('');
+  return `<svg viewBox="0 0 ${W} ${H + 14}" width="100%" role="img" aria-label="Last ${list.length} blood-pressure readings as bars from diastolic to systolic, coloured by category">${guide(130)}${guide(80)}${bars}${labels}</svg>`;
+}
 function viewBP() {
   const bp = bpEntries(), last = bp.at(-1), t = todayStr();
   const morningAvg = (days) => { const xs = bp.filter((e) => entryDay(e) > addDays(t, -days) && new Date(e.logged_at).getHours() < 11); return xs.length ? { s: mean(xs.map((e) => +e.systolic)), d: mean(xs.map((e) => +e.diastolic)), n: xs.length } : null; };
@@ -313,8 +333,8 @@ function viewBP() {
   <div class="card">
     <div class="eyebrow">Morning average</div>
     <div class="grid2" style="margin-top:8px">${avg(a7, '7 days')}${avg(a30, '30 days')}</div>
-    <div style="margin-top:10px">${line([bp.slice(-30).map((e) => e.systolic), bp.slice(-30).map((e) => e.diastolic)])}</div>
-    <div class="small muted">Green systolic, blue diastolic · last ${Math.min(30, bp.length)} readings. Categories follow the AHA single-reading cut-offs; your doctor judges averages, not one reading.</div>
+    <div style="margin-top:12px">${bpBars(bp.slice(-12))}</div>
+    <div class="small muted">Last ${Math.min(12, bp.length)} readings: each bar runs from diastolic (bottom) to systolic (top). Colour = AHA category (<span style="color:#3DDC97">normal</span>, <span style="color:#F2A600">elevated</span>, <span style="color:#F47230">stage 1</span>, <span style="color:#EC4647">stage 2</span>); dashed lines = 130/80 goal. Your doctor judges averages, not one reading.</div>
   </div>
   <div class="card">
     <div class="row eyebrow"><span>Last night · Garmin</span><span>${gm ? '' : 'no data yet'}</span></div>
@@ -775,7 +795,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=38');
+    const { importWhoop } = await import('./importer.js?v=39');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
