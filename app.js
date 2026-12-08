@@ -1,7 +1,7 @@
-import { install } from './features.js?v=39';
+import { install } from './features.js?v=40';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=39') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=40') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -209,9 +209,21 @@ function viewHome() {
 }
 const cap = (s) => String(s).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 function greet() { const h = new Date().getHours(); return h < 12 ? 'Morning, Joshua.' : h < 18 ? 'Afternoon, Joshua.' : 'Evening, Joshua.'; }
+const XICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+// One row per reading or dose, on a fixed grid (dot · details · value · delete) so the numbers always line up.
 function entryRow(e) {
-  const v = e.kind === 'dose' ? (e.amount ? `${+e.amount} mg` : 'taken') : e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : e.kind === 'weight' ? `${fmt(e.weight_lb, 1)} lb` : e.kcal ? `${Math.round(e.kcal)} kcal` : (+e.amount > 1 ? `×${+e.amount}` : '');
-  return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(new Date(e.logged_at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }))} · ${esc(timeOf(e.logged_at))}${e.pulse ? ` · pulse ${esc(e.pulse)}` : ''}${e.source === 'garmin' ? ' · from Garmin' : e.source === 'apple_health' ? ' · from Apple Health' : ''}</div></div><div class="row"><span class="num small">${esc(v)}</span>${e.source && e.source !== 'app' ? '' : `<button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button>`}</div></div>`;
+  const when = `${new Date(e.logged_at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · ${timeOf(e.logged_at)}`;
+  const del = e.source && e.source !== 'app' ? '<span></span>' : `<button class="del" data-del="${e.id}" aria-label="Delete ${e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : esc(e.item)}">${XICON}</button>`;
+  if (e.kind === 'bp' || e.kind === 'dose') {
+    const notes = String(e.notes || '').replace(/(^|\s·\s)?confounded/, '').replace(/^via Connect$/, '').trim();
+    const meta = e.kind === 'bp'
+      ? [e.pulse ? `pulse ${esc(e.pulse)}` : '', /confounded/.test(e.notes || '') ? 'caffeine, nicotine or exercise' : '', e.source === 'apple_health' ? 'Apple Health' : e.source === 'garmin' ? 'Garmin' : ''].filter(Boolean).join(' · ')
+      : esc(e.item);
+    const dot = e.kind === 'bp' ? CAT_FILL[bpCat(+e.systolic, +e.diastolic)[0]] : '#5B6670';
+    const val = e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : e.amount ? `${+e.amount} mg` : 'taken';
+    return `<div class="r"><span class="dot" style="background:${dot}"></span><div><div class="when">${esc(when)}</div>${meta ? `<div class="meta">${meta}</div>` : ''}${notes ? `<div class="note">${esc(notes)}</div>` : ''}</div><span class="val">${esc(val)}</span>${del}</div>`;
+  }
+  return `<div class="r"><span class="dot" style="background:#5B6670"></span><div><div class="when">${esc(e.item)}</div><div class="meta">${esc(when)}</div></div><span class="val"></span>${del}</div>`;
 }
 const clock = (t) => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const localDate = (v) => new Date(String(v).replace(' ', 'T').slice(0, 19));
@@ -349,10 +361,10 @@ function viewBP() {
   ${(() => { const ds = S.entries.filter((e) => e.kind === 'dose'), last = ds.at(-1), today = ds.filter((e) => entryDay(e) === t);
     return `<div class="card"><div class="row eyebrow"><span>Medication</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-open="dose">Log dose</button></div>
       <div class="small" style="margin-top:6px">${last ? `Last: ${esc(last.item)}${last.amount ? ` ${+last.amount} mg` : ''} · ${esc(new Date(last.logged_at).toLocaleDateString([], { month: 'short', day: 'numeric' }))} ${esc(timeOf(last.logged_at))} (${fmt((Date.now() - new Date(last.logged_at)) / 3600000, 1)} h ago)` : 'No doses logged yet. Logging each dose lets the estimate learn how your pressure moves after it.'}</div>
-      ${today.length ? `<div class="list" style="margin-top:6px">${today.slice().reverse().map(entryRow).join('')}</div>` : ''}</div>`; })()}
+      ${today.length ? `<div class="rlist" style="margin-top:6px">${today.slice().reverse().map(entryRow).join('')}</div>` : ''}</div>`; })()}
   <!--coach-->
   <div class="row" style="margin-top:18px"><div class="h1">Readings</div><a href="#trash" class="small muted" style="text-decoration:none">${(S.trash || []).length ? `Trash (${S.trash.length})` : ''}</a></div>
-  <div class="card list">${bp.slice(-30).reverse().map(entryRow).join('') || '<div class="empty">Take 2 readings each morning: seated 5 minutes, same arm, before coffee or nicotine. Tap Log reading.</div>'}</div>`;
+  <div class="card rlist">${bp.slice(-30).reverse().map(entryRow).join('') || '<div class="empty">Take 2 readings each morning: seated 5 minutes, same arm, before coffee or nicotine. Tap Log reading.</div>'}</div>`;
 }
 
 function viewHealth() {
@@ -514,6 +526,21 @@ function nowLocalInput(d) {
 }
 function sheetForm(kind) {
   const day = addDays(todayStr(), S.dayOffset);
+  if (kind === 'bp' || kind === 'dose') {
+    const lastDose = S.entries.filter((e) => e.kind === 'dose').at(-1);
+    const fld = (id, label, input, unit = '') => `<div class="fld"><label for="${id}">${label}</label>${input}${unit ? `<span class="unit">${unit}</span>` : ''}</div>`;
+    const top = kind === 'bp'
+      ? fld('f-sys', 'Systolic', '<input id="f-sys" name="systolic" type="number" inputmode="numeric" required min="60" max="260" placeholder="120">', 'mmHg')
+        + fld('f-dia', 'Diastolic', '<input id="f-dia" name="diastolic" type="number" inputmode="numeric" required min="30" max="180" placeholder="80">', 'mmHg')
+        + fld('f-pulse', 'Pulse', '<input id="f-pulse" name="pulse" type="number" inputmode="numeric" min="30" max="220" placeholder="Optional">', 'bpm')
+      : fld('f-item', 'Medication', `<input id="f-item" class="txt" name="item" required value="${esc(lastDose?.item || '')}" placeholder="Benazepril" autocapitalize="words">`)
+        + fld('f-amt', 'Dose', `<input id="f-amt" name="dose_mg" type="number" inputmode="decimal" step="0.5" value="${esc(lastDose?.amount ?? '')}" placeholder="Optional">`, 'mg');
+    const conf = kind === 'bp' ? `<div class="fld"><label for="f-conf">Caffeine, nicotine or exercise<div class="small muted">in the last 30 minutes</div></label><span class="switch"><input id="f-conf" type="checkbox" name="confound"><span></span></span></div>` : '';
+    return `<form id="log-form" data-kind="${kind}">
+      <div class="group">${top}</div>
+      <div class="group">${conf}${fld('f-time', 'Time', `<input id="f-time" name="time" type="datetime-local" value="${nowLocalInput(day)}">`)}${fld('f-notes', 'Notes', '<input id="f-notes" class="txt" name="notes" placeholder="Optional">')}</div>
+      <button class="btn primary block">Save</button></form>`;
+  }
   const t = `<label for="f-time">${kind === 'activity' ? 'Started at' : 'Time'}</label><input id="f-time" name="time" type="datetime-local" value="${nowLocalInput(day)}">`;
   const opts = (xs) => xs.map((x) => `<option>${esc(x)}</option>`).join('');
   const body = {
@@ -534,7 +561,7 @@ function openSheet(kind = 'bp') {
   $('#sheet').hidden = false;
   $('#sheet-title').textContent = 'Log';
   $('#sheet-title').textContent = 'Log';
-  $('#sheet-body').innerHTML = `<div class="tabs-k">${Object.entries(LOG_KINDS).map(([k, l]) => `<button class="pill ${k === kind ? 'on' : ''}" data-kind-tab="${k}">${l}</button>`).join('')}</div>${sheetForm(kind)}`;
+  $('#sheet-body').innerHTML = `<div class="segc" role="tablist">${Object.entries(LOG_KINDS).map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === kind}" class="${k === kind ? 'on' : ''}" data-kind-tab="${k}">${l}</button>`).join('')}</div>${sheetForm(kind)}`;
 }
 const closeSheet = () => { $('#sheet').hidden = true; };
 
@@ -666,6 +693,7 @@ function render() {
   document.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === v));
   pinRings();
   pushWidget();
+  if (v === 'coach') requestAnimationFrame(() => window.scrollTo(0, document.documentElement.scrollHeight));
 }
 // Home-screen widget (iPhone app only): hand the shell a small summary of today; it keeps it for the widget.
 function pushWidget() {
@@ -795,7 +823,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=39');
+    const { importWhoop } = await import('./importer.js?v=40');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
