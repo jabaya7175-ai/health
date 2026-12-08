@@ -1,7 +1,7 @@
-import { install } from './features.js?v=35';
+import { install } from './features.js?v=36';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=35') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=36') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -477,6 +477,7 @@ function viewSettings() {
     <label for="whoop-file">Whoop export</label><input id="whoop-file" type="file" accept=".zip,.csv" multiple>
     <p id="import-status" class="small muted" role="status"></p>
   </div>
+  ${window.webkit?.messageHandlers?.widget ? `<div class="card"><div class="eyebrow">Home-screen widget</div><div class="small ${S.widgetErr ? '' : 'muted'}" style="margin-top:6px;${S.widgetErr ? 'color:var(--amber)' : ''}">${S.widgetSaved ? `Widget updated ${esc(S.widgetSaved.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}.` : S.widgetErr ? `Widget not updated: ${esc(S.widgetErr)}` : 'The widget updates each time this screen or the BP screen redraws.'}</div></div>` : ''}
   <a class="card" href="#trash" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit"><span>Trash <span class="small muted">· ${(S.trash || []).length} item${(S.trash || []).length === 1 ? '' : 's'}</span></span><span class="muted">›</span></a>
   <div class="card"><div class="eyebrow">Change password</div>${pwForm('New password (at least 8 characters)')}</div>
   <div class="card"><div class="small muted">Signed in as ${esc(S.user?.email)}</div><button class="btn ghost block" id="signout" style="margin-top:10px">Sign out</button></div>`;
@@ -676,7 +677,7 @@ function pushWidget() {
     ],
     steps: g?.steps == null ? null : Math.round(g.steps), stepsGoal: +S.settings.steps_target || 9000,
     bp: (() => {
-      const all = bpEntries(), am = (n) => { const xs = all.filter((e) => entryDay(e) > addDays(d, -n) && new Date(e.logged_at).getHours() < 11); return xs.length ? { value: `${Math.round(mean(xs.map((e) => +e.systolic)))}/${Math.round(mean(xs.map((e) => +e.diastolic)))}`, sub: `${xs.length} reading${xs.length > 1 ? 's' : ''}` } : null; };
+      const all = bpEntries(), am = (n) => { const xs = all.filter((e) => entryDay(e) > addDays(d, -n) && new Date(e.logged_at).getHours() < 11); return xs.length ? { label: `${n}-day AM`, value: `${Math.round(mean(xs.map((e) => +e.systolic)))}/${Math.round(mean(xs.map((e) => +e.diastolic)))}`, sub: `${xs.length} reading${xs.length > 1 ? 's' : ''}` } : null; };
       const c = bp ? bpCat(+bp.systolic, +bp.diastolic) : null, tone = { Normal: 'green', Elevated: 'amber', 'Stage 1': 'amber', 'Stage 2': 'red', Severe: 'red' };
       return {
         latest: bp ? { value: `${bp.systolic}/${bp.diastolic}`, sub: `${short(bp.logged_at)} · ${timeOf(bp.logged_at)}${bp.pulse ? ` · pulse ${bp.pulse}` : ''}`, cat: c[0], color: tone[c[0]] } : null,
@@ -693,7 +694,10 @@ function pushWidget() {
   const key = JSON.stringify({ ...snap, at: '' });
   if (key === pushWidget.last) return;
   pushWidget.last = key;
-  try { h.postMessage(JSON.stringify(snap)); } catch {}
+  try {
+    const r = h.postMessage(JSON.stringify(snap));
+    if (r && typeof r.then === 'function') r.then((x) => { S.widgetSaved = x?.saved ? new Date() : null; S.widgetErr = x?.saved ? '' : (x?.error || 'not saved'); }).catch((e) => { S.widgetErr = String(e?.message || e); });
+  } catch (e) { S.widgetErr = String(e?.message || e); }
 }
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
 // Home rings: once they reach the top they pin there and shrink over the next 90px of scroll.
@@ -771,7 +775,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=35');
+    const { importWhoop } = await import('./importer.js?v=36');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
