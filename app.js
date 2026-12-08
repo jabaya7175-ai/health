@@ -1,7 +1,7 @@
-import { install } from './features.js?v=22';
+import { install } from './features.js?v=23';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=22') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=23') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -284,7 +284,7 @@ function viewHealth() {
   const crisis = bp.slice(-5).some((e) => e.systolic >= 180 || e.diastolic >= 120);
   const wts = S.entries.filter((e) => e.kind === 'weight' && e.weight_lb);
   return `
-  <div class="topbar"><div class="h1">Health</div><a href="#settings" class="icon-btn" aria-label="Settings" style="display:flex;align-items:center;justify-content:center;text-decoration:none">⚙︎</a></div>
+  <div class="topbar"><div class="h1">Health</div><a href="#settings" class="icon-btn gear" aria-label="Settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a></div>
   ${crisis ? `<div class="card" style="border:1px solid #E5484D"><div class="h2" style="color:#FF8A8D">Reading at or above 180/120</div><div class="soft small">Re-check after 5 minutes seated. If it stays there, or you have chest pain, shortness of breath, or vision or speech changes, call 911. Otherwise contact your doctor today.</div></div>` : ''}
   <div class="card">
     <div class="row eyebrow"><span>Health monitor</span><span>${m ? esc(new Date(m.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric' })) + ' · ' + esc(cap(m.source)) : ''}</span></div>
@@ -337,7 +337,7 @@ function viewTrends() {
     <div class="tr eyebrow" style="border-top:0"><span>Averages</span><span>Last ${n}d</span><span>Prior 4 wk</span></div>
     ${rows.map(([k, a, b, dp]) => `<div class="tr"><span>${k}</span><span>${fmt(a, dp)}</span><span class="muted">${fmt(b, dp)}</span></div>`).join('')}
   </div>
-  <div class="note">Averages count what you log in this app. Log every drink and pouch, including the ordinary ones, or the numbers undercount.</div>`;
+  <div class="note">Nicotine counts only what you log here; exercise and tennis come from Garmin workouts.</div>`;
 }
 
 function viewHistory() {
@@ -537,14 +537,16 @@ window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); }
 function pinRings() {
   const r = $('#rings'); if (!r) return;
   const hold = r.parentElement, top = hold.getBoundingClientRect().top;
-  if (!hold.style.height) hold.style.height = hold.offsetHeight + 'px';
+  // Keep the space the rings take while they are pinned; measure it fresh whenever they sit in the page.
+  if (top > 0 && !r.classList.contains('pinned')) { hold.style.height = ''; hold.dataset.h = hold.offsetHeight; }
+  else if (!hold.style.height) hold.style.height = (hold.dataset.h || hold.offsetHeight) + 'px';
   const k = Math.max(0, Math.min(1, -top / 90));
   r.classList.toggle('pinned', top <= 0);
   r.classList.toggle('compact', k > 0.55);
   r.style.setProperty('--s', (96 - 68 * k).toFixed(1) + 'px');
 }
 window.addEventListener('scroll', pinRings, { passive: true });
-window.addEventListener('resize', () => { const r = $('#rings'); if (r) r.parentElement.style.height = ''; pinRings(); });
+window.addEventListener('resize', () => { const r = $('#rings'); if (r) { r.parentElement.style.height = ''; delete r.parentElement.dataset.h; } pinRings(); });
 
 document.addEventListener('click', async (ev) => {
   const t = ev.target.closest('button, a'); if (!t) return;
@@ -592,7 +594,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=22');
+    const { importWhoop } = await import('./importer.js?v=23');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
