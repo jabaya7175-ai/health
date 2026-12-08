@@ -213,21 +213,33 @@ Deno.serve(async (req) => {
 
   // Blood pressure is not part of Garmin's Personal API (the request returns 404), so BP is logged in the app.
 
-  // 5b. intraday heart rate -> 30-minute averages (feeds the through-the-day BP estimate). One request per day,
-  //     so only the most recent days (up to 14) are fetched.
-  const hrRows: { ts: string; hr: number; n: number }[] = [];
+  // 5b. all-day signals -> 30-minute blocks (feed the through-the-day BP estimate): heart rate, stress, body battery,
+  //     breathing rate and steps. A few requests per day, so only the most recent days (up to 14) are fetched.
+  type Slot = { ts: string; hr: number | null; n: number; stress: number | null; bb: number | null; resp: number | null; steps: number | null };
+  const slots = new Map<number, { hr: number[]; stress: number[]; bb: number[]; resp: number[]; steps: number }>();
+  const slot = (ms: number) => { const k = Math.floor(ms / 1800000) * 1800000; return slots.get(k) ?? slots.set(k, { hr: [], stress: [], bb: [], resp: [], steps: -1 }).get(k)!; };
+  const pairs = (arr: unknown) => (Array.isArray(arr) ? arr : []).filter((v) => Array.isArray(v) && typeof v[0] === "number") as unknown[][];
+  const seen: Record<string, number> = { hr: 0, stress: 0, bb: 0, resp: 0, steps: 0 };
   for (let i = 0; i <= Math.min(days, 14); i++) {
     const d = addDays(end, -i);
-    const body = await get("hr_day", `/wellness-service/wellness/dailyHeartRate?date=${d}`) as { heartRateValues?: [number, number | null][] } | null;
-    const buckets = new Map<number, number[]>();
-    for (const v of body?.heartRateValues ?? []) {
-      if (!Array.isArray(v) || typeof v[0] !== "number" || typeof v[1] !== "number" || v[1] <= 0) continue;
-      const k = Math.floor(v[0] / 1800000) * 1800000;
-      (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(v[1]);
+    const hrb = await get("hr_day", `/wellness-service/wellness/dailyHeartRate?date=${d}`) as { heartRateValues?: unknown } | null;
+    for (const v of pairs(hrb?.heartRateValues)) if (typeof v[1] === "number" && v[1] > 0) { slot(v[0] as number).hr.push(v[1]); seen.hr++; }
+    // stress: [ms, level] with -1/-2 meaning not measured (moving, or no signal); body battery: [ms, status, level, version]
+    const st = await get("stress_day", `/wellness-service/wellness/dailyStress/${d}`) as { stressValuesArray?: unknown; bodyBatteryValuesArray?: unknown } | null;
+    for (const v of pairs(st?.stressValuesArray)) if (typeof v[1] === "number" && v[1] >= 0) { slot(v[0] as number).stress.push(v[1]); seen.stress++; }
+    for (const v of pairs(st?.bodyBatteryValuesArray)) { const lvl = v.find((x, j) => j > 0 && typeof x === "number"); if (typeof lvl === "number" && lvl >= 0) { slot(v[0] as number).bb.push(lvl); seen.bb++; } }
+    const rs = await get("resp_day", `/wellness-service/wellness/daily/respiration/${d}`) as { respirationValuesArray?: unknown } | null;
+    for (const v of pairs(rs?.respirationValuesArray)) if (typeof v[1] === "number" && v[1] > 0) { slot(v[0] as number).resp.push(v[1]); seen.resp++; }
+    // steps come as 15-minute intervals with GMT start times
+    const sc = await get("steps_day", `/wellness-service/wellness/dailySummaryChart?date=${d}`) as unknown;
+    for (const iv of (Array.isArray(sc) ? sc : []) as Record<string, unknown>[]) {
+      const t = Date.parse(String(iv.startGMT ?? "").replace(" ", "T") + "Z"), n = Number(iv.steps);
+      if (Number.isFinite(t) && Number.isFinite(n)) { const sl = slot(t); sl.steps = Math.max(0, sl.steps) + n; seen.steps++; }
     }
-    for (const [k, xs] of buckets) hrRows.push({ ts: new Date(k).toISOString(), hr: Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10, n: xs.length });
   }
-  if (hrRows.length) report.hr_day = `HTTP 200 (${hrRows.length} half-hours)`;
+  const avg = (xs: number[]) => xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null;
+  const hrRows: Slot[] = [...slots].map(([k, v]) => ({ ts: new Date(k).toISOString(), hr: avg(v.hr), n: v.hr.length, stress: avg(v.stress), bb: avg(v.bb), resp: avg(v.resp), steps: v.steps < 0 ? null : v.steps }));
+  if (hrRows.length) report.all_day = `${hrRows.length} half-hours (points: hr ${seen.hr}, stress ${seen.stress}, battery ${seen.bb}, breathing ${seen.resp}, steps ${seen.steps})`;
 
   // 6. save (RLS: rows land under the signed-in owner)
   if (report.daily?.startsWith("HTTP 5") && !Object.keys(day).length) errs0.push("Garmin also refused the data requests from the sync server (" + report.daily + ").");
@@ -241,5 +253,5 @@ Deno.serve(async (req) => {
   if (rawMap.size) { const { error } = await sb.from("garmin_raw").upsert([...rawMap.values()].map((r) => ({ ...r, fetched_at: new Date().toISOString() })), { onConflict: "owner,kind,date" }); if (error) errs.push("garmin_raw: " + error.message); }
   await sb.from("settings").update({ last_garmin_sync: new Date().toISOString() }).eq("owner", u.user.id);
 
-  return json({ range: [start, end], days: rows.length, workouts: workouts.length, hr_slots: hrRows.length, endpoints: report, errors: errs });
+  return json({ range: [start, end], days: rows.length, workouts: workouts.length, hr_slots: hrRows.length, all_day: seen, endpoints: report, errors: errs });
 });

@@ -13,7 +13,7 @@ export function install(c) {
     const [labs, chat, hr] = await Promise.all([
       sb.from('labs').select('*').order('drawn_on', { ascending: true }).limit(3000),
       sb.from('coach_messages').select('*').order('created_at', { ascending: false }).limit(60),
-      sb.from('hr_30').select('ts,hr').gte('ts', hrSince).order('ts', { ascending: true }).limit(5000),
+      sb.from('hr_30').select('ts,hr,stress,bb,resp,steps').gte('ts', hrSince).order('ts', { ascending: true }).limit(5000),
     ]);
     S.labs = labs.data || []; S.chat = (chat.data || []).reverse(); S.hr = hr.data || [];
   };
@@ -33,6 +33,7 @@ export function install(c) {
       garmin_last_14_days: S.daily.filter((r) => r.source === 'garmin' && r.date >= addDays(t, -13)).map((r) => ({ date: r.date, sleep_score: r.sleep_performance_pct, asleep_min: r.asleep_min, nap_min: r.nap_min || undefined, bedtime: r.sleep_onset?.slice(11, 16), hrv_ms: r.hrv_ms, rhr: r.rhr_bpm, stress_avg: r.stress_avg, body_battery_high: r.body_battery_high, steps: r.steps })),
       workouts_last_14_days: S.workouts.filter((x) => String(x.started_at).slice(0, 10) >= addDays(t, -13)).map((x) => ({ start: x.started_at, activity: x.activity, min: x.duration_min, avg_hr: x.avg_hr, source: x.source })),
       medication_doses_last_14: S.entries.filter((e) => e.kind === 'dose').slice(-14).map((e) => ({ at: new Date(e.logged_at).toString().slice(0, 21), med: e.item, mg: e.amount })),
+      bp_estimate_inputs: (() => { try { const m = dayModel(); return { using: m.using, tested_not_helping: m.tested, waiting_for_data: m.waiting, typical_miss_mmHg: m.errS && { sys: +m.errS.model.toFixed(1), dia: +m.errD.model.toFixed(1), guessing_average_sys: +m.errS.naive.toFixed(1) } }; } catch { return null; } })(),
       bp_estimate_today_every_30min: (() => { try { const m = dayModel(); return m.slots?.slice(-16).map((p) => ({ at: new Date(p.ms).toTimeString().slice(0, 5), est: `${Math.round(p.sys)}/${Math.round(p.dia)}`, hr: p.hr && Math.round(p.hr) })) ?? []; } catch { return []; } })(),
       bp_readings_last_40: bpEntries().slice(-40).map((e) => ({ at: new Date(e.logged_at).toString().slice(0, 21), sys: e.systolic, dia: e.diastolic, pulse: e.pulse, notes: e.notes || undefined, source: e.source && e.source !== 'app' ? e.source : undefined })),
       weight: { latest_lb: wts.at(-1)?.weight_lb ?? null, avg7_lb: mean(wts.filter((e) => entryDay(e) > addDays(t, -7)).map((e) => +e.weight_lb)), start_lb: st.start_weight_lb, goal_lb: st.goal_weight_lb },
@@ -270,70 +271,123 @@ export function install(c) {
   }
 
   // ---------- through-the-day blood-pressure estimate ----------
-  // A personal model fitted to every cuff reading: heart rate in that half-hour (above that day's resting rate),
-  // hours since the last logged dose, time of day, and whether the reading was marked confounded.
-  // Heavily regularised, so with few readings it stays close to your average and earns its slopes as readings add up.
+  // A personal model fitted to every cuff reading. Every Garmin signal is a candidate input; one only counts once it
+  // makes the estimate better at predicting readings it was not fitted on (leave-one-out), so with few readings the
+  // estimate stays near your average and inputs are earned as readings add up. Heavily regularised throughout.
   const SLOT = 1800000;
-  function hrAt(ms) {
+  let slotIdx = null, slotIdxOf = null;
+  function slotAt(ms) { // this half-hour and the one before, averaged per signal
     if (!S.hr?.length) return null;
-    const k = Math.floor(ms / SLOT) * SLOT, near = S.hr.filter((r) => { const t = Date.parse(r.ts); return t === k || t === k - SLOT; });
-    return near.length ? mean(near.map((r) => +r.hr)) : null;
+    if (slotIdxOf !== S.hr) { slotIdx = new Map(S.hr.map((r) => [Date.parse(r.ts), r])); slotIdxOf = S.hr; }
+    const k = Math.floor(ms / SLOT) * SLOT, a = slotIdx.get(k), b = slotIdx.get(k - SLOT);
+    if (!a && !b) return null;
+    const av = (f) => { const v = [a?.[f], b?.[f]].filter((x) => x != null).map(Number); return v.length ? mean(v) : null; };
+    return { hr: av('hr'), stress: av('stress'), bb: av('bb'), resp: av('resp'), steps: a?.steps != null || b?.steps != null ? (+a?.steps || 0) + (+b?.steps || 0) : null };
   }
+  const hrAt = (ms) => slotAt(ms)?.hr ?? null;
   function restingOn(ms) {
     const g = garmin(ymd(new Date(ms)));
     if (g?.rhr_bpm != null) return +g.rhr_bpm;
-    const day = S.hr.filter((r) => Math.abs(Date.parse(r.ts) - ms) < 86400000).map((r) => +r.hr).sort((a, b) => a - b);
+    const day = S.hr.filter((r) => r.hr != null && Math.abs(Date.parse(r.ts) - ms) < 86400000).map((r) => +r.hr).sort((a, b) => a - b);
     return day.length ? day[Math.floor(day.length * 0.1)] : null;
   }
+  const localMs = (v) => (v ? Date.parse(String(v).replace(' ', 'T')) : NaN);
   const doses = () => S.entries.filter((e) => e.kind === 'dose').map((e) => Date.parse(e.logged_at)).sort((a, b) => a - b);
-  function hoursSinceDose(ms, ds) { let last = null; for (const d of ds) { if (d <= ms) last = d; else break; } return last == null ? 30 : Math.min(30, (ms - last) / 3600000); }
-  function featuresAt(ms, ds, confounded = 0) {
-    const hr = hrAt(ms), rhr = restingOn(ms), h = new Date(ms).getHours() + new Date(ms).getMinutes() / 60, hs = hoursSinceDose(ms, ds);
-    const dhr = hr != null && rhr != null ? hr - rhr : 0;
-    return { x: [dhr, Math.min(hs, 12), Math.sin((2 * Math.PI * h) / 24), Math.cos((2 * Math.PI * h) / 24), confounded], hr, rhr, dhr, hs, h };
+  function hoursSinceDose(ms, ds) { let last = null; for (const d of ds) { if (d <= ms) last = d; else break; } return last == null ? null : (ms - last) / 3600000; }
+  function dev(field, d) { // that day's value against the 30 days before it
+    const v = garmin(d)?.[field]; if (v == null) return null;
+    const prev = S.daily.filter((r) => r.source === 'garmin' && r.date < d && r.date >= addDays(d, -30) && r[field] != null).map((r) => +r[field]);
+    return prev.length >= 3 ? +v - mean(prev) : null;
   }
+  // Each candidate input, from the situation at a moment (c).
+  const CANDS = [
+    { k: 'hr', label: 'heart rate', f: (c) => (c.s?.hr != null && c.rhr != null ? c.s.hr - c.rhr : null) },
+    { k: 'stress', label: 'stress', f: (c) => c.s?.stress ?? null },
+    { k: 'bb', label: 'body battery', f: (c) => c.s?.bb ?? null },
+    { k: 'resp', label: 'breathing rate', f: (c) => c.s?.resp ?? null },
+    { k: 'steps', label: 'steps in the last hour', f: (c) => c.s?.steps ?? null },
+    { k: 'workout', label: 'time since a workout', f: (c) => c.sinceWorkout },
+    { k: 'sleep', label: 'last night’s sleep', f: (c) => (c.g?.asleep_min != null ? c.g.asleep_min / 60 : null) },
+    { k: 'sleepScore', label: 'sleep score', f: (c) => (c.g?.sleep_performance_pct != null ? +c.g.sleep_performance_pct : null) },
+    { k: 'hrv', label: 'overnight HRV vs your usual', f: (c) => dev('hrv_ms', c.d) },
+    { k: 'rhr', label: 'resting heart rate vs your usual', f: (c) => dev('rhr_bpm', c.d) },
+    { k: 'load', label: 'yesterday’s training', f: (c) => { const y = garmin(addDays(c.d, -1)); return y?.intensity_min != null ? +y.intensity_min : null; } },
+    { k: 'awake', label: 'hours since waking', f: (c) => c.awake },
+    { k: 'dose', label: 'time since dose', f: (c) => (c.hs == null ? null : Math.min(c.hs, 12)) },
+    { k: 'conf', label: 'caffeine, nicotine or exercise flag', f: (c) => c.conf },
+  ];
+  function featuresAt(ms, ds, conf = 0) {
+    const d = ymd(new Date(ms)), g = garmin(d), wake = localMs(g?.wake_time);
+    const ends = S.workouts.map((w) => localMs(w.started_at) + (+w.duration_min || 0) * 60000).filter((t) => t <= ms);
+    const c = { ms, d, g, s: slotAt(ms), rhr: restingOn(ms), hs: hoursSinceDose(ms, ds), conf,
+      sinceWorkout: ends.length ? Math.min(24, (ms - Math.max(...ends)) / 3600000) : null,
+      awake: Number.isFinite(wake) && wake <= ms && ms - wake < 20 * 3600000 ? (ms - wake) / 3600000 : null };
+    const f = {}; for (const k of CANDS) { const v = k.f(c); f[k.k] = v == null || !Number.isFinite(+v) ? null : +v; }
+    return { f, hr: c.s?.hr ?? null, h: new Date(ms).getHours() + new Date(ms).getMinutes() / 60 };
+  }
+  // Ridge fit on chosen inputs; a missing value counts as that input's average (neutral).
+  function trainer(keys, data, key, lam) {
+    const base = mean(data.map((r) => r[key]));
+    if (!keys.length || data.length < 4) return () => base;
+    const mu = Object.fromEntries(keys.map((k) => { const v = data.map((r) => r.f[k]).filter((x) => x != null); return [k, v.length ? mean(v) : 0]; }));
+    const vec = (f) => keys.map((k) => f[k] ?? mu[k]);
+    const fn = fit(data.map((r) => vec(r.f)), data.map((r) => r[key]), lam);
+    return fn ? (f) => fn(vec(f)) : () => base;
+  }
+  let memo = { key: '', m: null };
   function dayModel() {
-    const ds = doses();
-    const rows = bpEntries().map((e) => { const ms = Date.parse(e.logged_at), f = featuresAt(ms, ds, /confounded/.test(e.notes || '') ? 1 : 0); return { ...f, sys: +e.systolic, dia: +e.diastolic, withHr: f.hr != null }; });
+    const ds = doses(), bp = bpEntries();
+    const key = [bp.length, bp.at(-1)?.logged_at, bp.at(-1)?.systolic, S.hr.length, S.daily.length, S.workouts.length, ds.length, Math.floor(Date.now() / SLOT)].join('|');
+    if (memo.key === key) return memo.m;
+    const rows = bp.map((e) => { const ms = Date.parse(e.logged_at), x = featuresAt(ms, ds, /confounded/.test(e.notes || '') ? 1 : 0); return { ...x, ms, sys: +e.systolic, dia: +e.diastolic }; });
     const n = rows.length;
-    if (!n) return { n: 0 };
-    // Which inputs the readings can actually support. A slope is only learned when the readings vary in that input;
-    // time of day needs readings spread across the day, or the curve swings wildly where there are no readings.
-    const spread = (k) => { const v = rows.map((r) => r[k]).filter((x) => x != null); return v.length ? Math.max(...v) - Math.min(...v) : 0; };
-    const windows = new Set(rows.map((r) => Math.floor(r.h / 6))).size;
-    const use = [n >= 4 && rows.filter((r) => r.withHr).length >= 4 && spread('dhr') >= 10, n >= 4 && ds.length >= 2 && spread('hs') >= 3, n >= 20 && windows >= 3, n >= 20 && windows >= 3, n >= 8 && rows.some((r) => r.x[4])];
-    const pick = (x) => x.filter((_, j) => use[j]);
-    const lam = Math.max(4, 60 / n);   // heavy shrinkage while readings are few
+    if (!n) return (memo = { key, m: { n: 0 } }).m;
+    const lam = Math.max(4, 60 / n);
+    // Inputs the readings can test: present on most readings, and varying across them.
+    const avail = CANDS.filter((c) => {
+      const v = rows.map((r) => r.f[c.k]).filter((x) => x != null);
+      if (v.length < Math.max(4, Math.ceil(n * 0.6))) return false;
+      if (c.k === 'conf') return v.filter(Boolean).length >= 2 && v.filter((x) => !x).length >= 2;
+      return new Set(v.map((x) => Math.round(x * 10))).size >= 3;
+    });
+    const loo = (keys, key) => rows.reduce((s, r, i) => { const rest = rows.filter((_, k) => k !== i); return s + Math.abs(trainer(keys, rest, key, lam)(r.f) - r[key]); }, 0) / n;
+    const both = (keys) => loo(keys, 'sys') + loo(keys, 'dia');
+    // Forward selection: add the input that most reduces the out-of-sample miss, while it reduces it meaningfully.
+    const chosen = [];
+    if (n >= 6) {
+      let best = both([]);
+      const maxK = Math.min(6, Math.floor(n / 5));
+      while (chosen.length < maxK) {
+        let bk = null, bv = best;
+        for (const c of avail) if (!chosen.includes(c.k)) { const v = both([...chosen, c.k]); if (v < bv - 0.4) { bv = v; bk = c.k; } }
+        if (!bk) break;
+        chosen.push(bk); best = bv;
+      }
+    }
+    const label = (k) => CANDS.find((c) => c.k === k).label;
     const sysAll = rows.map((r) => r.sys), diaAll = rows.map((r) => r.dia), mS = mean(sysAll), mD = mean(diaAll);
     const sdOf = (xs, m) => Math.sqrt(xs.reduce((t, v) => t + (v - m) ** 2, 0) / Math.max(1, xs.length - 1));
     const sdS = sdOf(sysAll, mS), sdD = sdOf(diaAll, mD);
-    const fitKey = (key, data) => {
-      const base = mean(data.map((r) => r[key]));
-      if (!use.some(Boolean) || data.length < 4) return () => base;
-      const f = fit(data.map((r) => pick(r.x)), data.map((r) => r[key]), lam);
-      return f ? (x) => f(pick(x)) : () => base;
-    };
-    // Never outside what your own readings make plausible.
     const clampS = (v) => Math.min(mS + 2.5 * sdS + 8, Math.max(mS - 2.5 * sdS - 8, v));
     const clampD = (v) => Math.min(mD + 2.5 * sdD + 6, Math.max(mD - 2.5 * sdD - 6, v));
-    const fS0 = fitKey('sys', rows), fD0 = fitKey('dia', rows);
-    const out = { n, withHr: rows.filter((r) => r.withHr).length, doses: ds.length, uses: use, fS: (x) => clampS(fS0(x)), fD: (x) => clampD(fD0(x)) };
-    if (n >= 6) {
-      const loo = (key) => { let em = 0, en = 0; rows.forEach((r, i) => { const rest = rows.filter((_, k) => k !== i); em += Math.abs(fitKey(key, rest)(r.x) - r[key]); en += Math.abs(mean(rest.map((q) => q[key])) - r[key]); }); return { model: em / n, naive: en / n }; };
-      out.errS = loo('sys'); out.errD = loo('dia');
-    }
+    const fS0 = trainer(chosen, rows, 'sys', lam), fD0 = trainer(chosen, rows, 'dia', lam);
+    const out = { n, withHr: rows.filter((r) => r.hr != null).length, doses: ds.length,
+      using: chosen.map(label), tested: avail.filter((c) => !chosen.includes(c.k)).map((c) => c.label),
+      waiting: CANDS.filter((c) => !avail.includes(c)).map((c) => c.label),
+      fS: (f) => clampS(fS0(f)), fD: (f) => clampD(fD0(f)) };
+    if (n >= 6) { out.errS = { model: loo(chosen, 'sys'), naive: loo([], 'sys') }; out.errD = { model: loo(chosen, 'dia'), naive: loo([], 'dia') }; }
     // Honest band: never tighter than 8 mmHg until there are 20+ readings.
     out.pm = Math.round(Math.max(n >= 20 ? 5 : 8, (out.errS?.model ?? sdS ?? 10) * 1.25, n < 6 ? 12 : 0));
     const day0 = new Date(); day0.setHours(0, 0, 0, 0);
-    const awake = S.hr.filter((r) => { const t = Date.parse(r.ts), h = new Date(t).getHours(); return t > Date.now() - 14 * 86400000 && h >= 8 && h < 22; }).map((r) => +r.hr).sort((a, b) => a - b);
-    out.usual = awake.length ? awake[Math.floor(awake.length / 2)] : null;
-    out.slots = S.hr.filter((r) => Date.parse(r.ts) >= day0.getTime()).map((r) => {
-      const ms = Date.parse(r.ts) + SLOT / 2, f = featuresAt(ms, ds, 0), over = out.usual != null && f.hr != null ? f.hr - out.usual : 0;
-      let sys = out.fS(f.x), dia = out.fD(f.x);
+    const awakeHr = S.hr.filter((r) => { const t = Date.parse(r.ts), h = new Date(t).getHours(); return r.hr != null && t > Date.now() - 14 * 86400000 && h >= 8 && h < 22; }).map((r) => +r.hr).sort((a, b) => a - b);
+    out.usual = awakeHr.length ? awakeHr[Math.floor(awakeHr.length / 2)] : null;
+    out.slots = S.hr.filter((r) => Date.parse(r.ts) >= day0.getTime() && r.hr != null).map((r) => {
+      const ms = Date.parse(r.ts) + SLOT / 2, x = featuresAt(ms, ds, 0), over = out.usual != null && x.hr != null ? x.hr - out.usual : 0;
+      let sys = out.fS(x.f), dia = out.fD(x.f);
       if (dia > sys - 20) dia = sys - 20;
-      return { ms, hr: f.hr, over, sys, dia, up: over >= 15 };
+      return { ms, hr: x.hr, stress: x.f.stress, over, sys, dia, up: over >= 15 };
     });
-    return out;
+    return (memo = { key, m: out }).m;
   }
   // For the home-screen widget: the latest half-hour estimate.
   c.estimateNow = () => {
@@ -364,9 +418,10 @@ export function install(c) {
         ? `Tested on your ${m.n} readings: typical miss ${fmt(m.errS.model, 1)} mmHg, against ${fmt(m.errS.naive, 1)} for just guessing your average.`
         : `Tested on your ${m.n} readings it is no better than your average yet (${fmt(m.errS.model, 1)} vs ${fmt(m.errS.naive, 1)} mmHg miss), so treat movement in the line loosely.`)
       : `Built from ${m.n} reading${m.n > 1 ? 's' : ''} so far, so it is mostly your average; it learns how heart rate and doses move your pressure as readings add up.`;
-    const inputs = ['heart rate', 'time since dose', 'time of day', '', 'confounders'].filter((x, j) => x && m.uses[j]);
-    const using = inputs.length ? ` Using: ${inputs.join(', ')}.` : ' Not enough varied readings yet to learn from heart rate or doses, so the line is flat at your average.';
-    const list = m.slots.slice(-12).reverse().map((p) => `<div class="item"><div><div>${esc(clock(p.ms - SLOT / 2))}</div><div class="small muted">HR ${p.hr == null ? '—' : Math.round(p.hr)}${p.up ? ` · <span style="color:var(--amber)">raised +${Math.round(p.over)}</span>` : ''}</div></div><span class="num small">${Math.round(p.sys)}/${Math.round(p.dia)}</span></div>`).join('');
+    const using = m.using.length ? ` Using: ${m.using.join(', ')}.` : ' No Garmin input has improved it yet, so the line stays at your average.';
+    const tested = m.tested.length ? ` Tested, not helping yet: ${m.tested.join(', ')}.` : '';
+    const waiting = m.waiting.length ? ` Waiting for more readings with: ${m.waiting.join(', ')}.` : '';
+    const list = m.slots.slice(-12).reverse().map((p) => `<div class="item"><div><div>${esc(clock(p.ms - SLOT / 2))}</div><div class="small muted">HR ${p.hr == null ? '—' : Math.round(p.hr)}${p.stress != null ? ` · stress ${Math.round(p.stress)}` : ''}${p.up ? ` · <span style="color:var(--amber)">raised +${Math.round(p.over)}</span>` : ''}</div></div><span class="num small">${Math.round(p.sys)}/${Math.round(p.dia)}</span></div>`).join('');
     return `<div class="card">
       <div class="row eyebrow"><span>Estimated blood pressure · today</span><span>${now ? `as of ${esc(clock(Math.min(Date.now(), now.ms + SLOT / 2)))}` : ''}</span></div>
       ${now ? `<div class="row" style="margin-top:6px;align-items:flex-end"><div class="big">${Math.round(now.sys)}/${Math.round(now.dia)} <span class="small muted">±${m.pm}</span></div>
@@ -375,7 +430,7 @@ export function install(c) {
         <div class="small muted">Lines: estimate every 30 minutes (green systolic, blue diastolic). Dots: your cuff readings. Dashed: doses. Shaded: heart rate 15+ over your usual waking rate${m.usual ? ` (${Math.round(m.usual)})` : ''}.</div>
         <details style="margin-top:8px"><summary class="small">Every 30 minutes</summary><div class="list" style="margin-top:4px">${list}</div></details>`
       : `<div class="empty">No heart-rate data from Garmin for today yet. It arrives after the band syncs with Garmin Connect and this app syncs.</div>`}
-      <div class="small muted" style="margin-top:8px">${quality}${using} Garmin data reaches the app with a delay (band → Garmin Connect → this app). An estimate, not a measurement: never adjust medication from it; the cuff is the real number.</div></div>`;
+      <div class="small muted" style="margin-top:8px">${quality}${using}${tested}${waiting} Garmin data reaches the app with a delay (band → Garmin Connect → this app). An estimate, not a measurement: never adjust medication from it; the cuff is the real number.</div></div>`;
   }
 
   // ---------- extend existing screens ----------
