@@ -290,28 +290,48 @@ export function install(c) {
   function featuresAt(ms, ds, confounded = 0) {
     const hr = hrAt(ms), rhr = restingOn(ms), h = new Date(ms).getHours() + new Date(ms).getMinutes() / 60, hs = hoursSinceDose(ms, ds);
     const dhr = hr != null && rhr != null ? hr - rhr : 0;
-    return { x: [dhr, Math.min(hs, 12), Math.sin((2 * Math.PI * h) / 24), Math.cos((2 * Math.PI * h) / 24), confounded], hr, rhr, dhr, hs };
+    return { x: [dhr, Math.min(hs, 12), Math.sin((2 * Math.PI * h) / 24), Math.cos((2 * Math.PI * h) / 24), confounded], hr, rhr, dhr, hs, h };
   }
   function dayModel() {
     const ds = doses();
     const rows = bpEntries().map((e) => { const ms = Date.parse(e.logged_at), f = featuresAt(ms, ds, /confounded/.test(e.notes || '') ? 1 : 0); return { ...f, sys: +e.systolic, dia: +e.diastolic, withHr: f.hr != null }; });
-    const n = rows.length, lam = 4;
+    const n = rows.length;
     if (!n) return { n: 0 };
-    const fitKey = (key, data) => (data.length >= 2 ? fit(data.map((r) => r.x), data.map((r) => r[key]), lam) : null) || (() => mean(data.map((r) => r[key])));
-    const out = { n, withHr: rows.filter((r) => r.withHr).length, doses: ds.length, fS: fitKey('sys', rows), fD: fitKey('dia', rows) };
+    // Which inputs the readings can actually support. A slope is only learned when the readings vary in that input;
+    // time of day needs readings spread across the day, or the curve swings wildly where there are no readings.
+    const spread = (k) => { const v = rows.map((r) => r[k]).filter((x) => x != null); return v.length ? Math.max(...v) - Math.min(...v) : 0; };
+    const windows = new Set(rows.map((r) => Math.floor(r.h / 6))).size;
+    const use = [n >= 4 && rows.filter((r) => r.withHr).length >= 4 && spread('dhr') >= 10, n >= 4 && ds.length >= 2 && spread('hs') >= 3, n >= 20 && windows >= 3, n >= 20 && windows >= 3, n >= 8 && rows.some((r) => r.x[4])];
+    const pick = (x) => x.filter((_, j) => use[j]);
+    const lam = Math.max(4, 60 / n);   // heavy shrinkage while readings are few
+    const sysAll = rows.map((r) => r.sys), diaAll = rows.map((r) => r.dia), mS = mean(sysAll), mD = mean(diaAll);
+    const sdOf = (xs, m) => Math.sqrt(xs.reduce((t, v) => t + (v - m) ** 2, 0) / Math.max(1, xs.length - 1));
+    const sdS = sdOf(sysAll, mS), sdD = sdOf(diaAll, mD);
+    const fitKey = (key, data) => {
+      const base = mean(data.map((r) => r[key]));
+      if (!use.some(Boolean) || data.length < 4) return () => base;
+      const f = fit(data.map((r) => pick(r.x)), data.map((r) => r[key]), lam);
+      return f ? (x) => f(pick(x)) : () => base;
+    };
+    // Never outside what your own readings make plausible.
+    const clampS = (v) => Math.min(mS + 2.5 * sdS + 8, Math.max(mS - 2.5 * sdS - 8, v));
+    const clampD = (v) => Math.min(mD + 2.5 * sdD + 6, Math.max(mD - 2.5 * sdD - 6, v));
+    const fS0 = fitKey('sys', rows), fD0 = fitKey('dia', rows);
+    const out = { n, withHr: rows.filter((r) => r.withHr).length, doses: ds.length, uses: use, fS: (x) => clampS(fS0(x)), fD: (x) => clampD(fD0(x)) };
     if (n >= 6) {
       const loo = (key) => { let em = 0, en = 0; rows.forEach((r, i) => { const rest = rows.filter((_, k) => k !== i); em += Math.abs(fitKey(key, rest)(r.x) - r[key]); en += Math.abs(mean(rest.map((q) => q[key])) - r[key]); }); return { model: em / n, naive: en / n }; };
       out.errS = loo('sys'); out.errD = loo('dia');
     }
-    out.pm = out.errS ? Math.max(4, Math.round(out.errS.model * 1.25)) : 12;
-    // Estimates for every half-hour of today that has heart-rate data.
+    // Honest band: never tighter than 8 mmHg until there are 20+ readings.
+    out.pm = Math.round(Math.max(n >= 20 ? 5 : 8, (out.errS?.model ?? sdS ?? 10) * 1.25, n < 6 ? 12 : 0));
     const day0 = new Date(); day0.setHours(0, 0, 0, 0);
-    // "Raised" = 15+ bpm over your usual waking heart rate (median of 8 am–10 pm half-hours, last 14 days).
     const awake = S.hr.filter((r) => { const t = Date.parse(r.ts), h = new Date(t).getHours(); return t > Date.now() - 14 * 86400000 && h >= 8 && h < 22; }).map((r) => +r.hr).sort((a, b) => a - b);
     out.usual = awake.length ? awake[Math.floor(awake.length / 2)] : null;
     out.slots = S.hr.filter((r) => Date.parse(r.ts) >= day0.getTime()).map((r) => {
       const ms = Date.parse(r.ts) + SLOT / 2, f = featuresAt(ms, ds, 0), over = out.usual != null && f.hr != null ? f.hr - out.usual : 0;
-      return { ms, hr: f.hr, over, sys: out.fS(f.x), dia: out.fD(f.x), up: over >= 15 };
+      let sys = out.fS(f.x), dia = out.fD(f.x);
+      if (dia > sys - 20) dia = sys - 20;
+      return { ms, hr: f.hr, over, sys, dia, up: over >= 15 };
     });
     return out;
   }
@@ -338,16 +358,18 @@ export function install(c) {
         ? `Tested on your ${m.n} readings: typical miss ${fmt(m.errS.model, 1)} mmHg, against ${fmt(m.errS.naive, 1)} for just guessing your average.`
         : `Tested on your ${m.n} readings it is no better than your average yet (${fmt(m.errS.model, 1)} vs ${fmt(m.errS.naive, 1)} mmHg miss), so treat movement in the line loosely.`)
       : `Built from ${m.n} reading${m.n > 1 ? 's' : ''} so far, so it is mostly your average; it learns how heart rate and doses move your pressure as readings add up.`;
+    const inputs = ['heart rate', 'time since dose', 'time of day', '', 'confounders'].filter((x, j) => x && m.uses[j]);
+    const using = inputs.length ? ` Using: ${inputs.join(', ')}.` : ' Not enough varied readings yet to learn from heart rate or doses, so the line is flat at your average.';
     const list = m.slots.slice(-12).reverse().map((p) => `<div class="item"><div><div>${esc(clock(p.ms - SLOT / 2))}</div><div class="small muted">HR ${p.hr == null ? '—' : Math.round(p.hr)}${p.up ? ` · <span style="color:var(--amber)">raised +${Math.round(p.over)}</span>` : ''}</div></div><span class="num small">${Math.round(p.sys)}/${Math.round(p.dia)}</span></div>`).join('');
     return `<div class="card">
-      <div class="row eyebrow"><span>Estimated blood pressure · today</span><span>${now ? `as of ${esc(clock(now.ms + SLOT / 2))}` : ''}</span></div>
+      <div class="row eyebrow"><span>Estimated blood pressure · today</span><span>${now ? `as of ${esc(clock(Math.min(Date.now(), now.ms + SLOT / 2)))}` : ''}</span></div>
       ${now ? `<div class="row" style="margin-top:6px;align-items:flex-end"><div class="big">${Math.round(now.sys)}/${Math.round(now.dia)} <span class="small muted">±${m.pm}</span></div>
         <div class="small muted" style="text-align:right">HR ${Math.round(now.hr)}${now.up ? `<br><span style="color:var(--amber)">raised: +${Math.round(now.over)} over your usual</span>` : ''}</div></div>
         <div style="margin-top:8px">${dayChart(m)}</div>
         <div class="small muted">Lines: estimate every 30 minutes (green systolic, blue diastolic). Dots: your cuff readings. Dashed: doses. Shaded: heart rate 15+ over your usual waking rate${m.usual ? ` (${Math.round(m.usual)})` : ''}.</div>
         <details style="margin-top:8px"><summary class="small">Every 30 minutes</summary><div class="list" style="margin-top:4px">${list}</div></details>`
       : `<div class="empty">No heart-rate data from Garmin for today yet. It arrives after the band syncs with Garmin Connect and this app syncs.</div>`}
-      <div class="small muted" style="margin-top:8px">${quality} Garmin data reaches the app with a delay (band → Garmin Connect → this app). An estimate, not a measurement: never adjust medication from it; the cuff is the real number.</div></div>`;
+      <div class="small muted" style="margin-top:8px">${quality}${using} Garmin data reaches the app with a delay (band → Garmin Connect → this app). An estimate, not a measurement: never adjust medication from it; the cuff is the real number.</div></div>`;
   }
 
   // ---------- extend existing screens ----------
