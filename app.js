@@ -1,7 +1,7 @@
-import { install } from './features.js?v=41';
+import { install } from './features.js?v=42';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=41') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=42') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -319,6 +319,13 @@ function bpGauge(main, est, W = 300) {
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;max-width:${W}px;margin:0 auto" role="img" aria-label="Blood pressure gauge from normal to crisis">${GAUGE_SEGS.map(arc).join('')}${dot(est, false)}${dot(main, true)}
     <text x="${(cx - r).toFixed(0)}" y="${H}" text-anchor="middle" font-size="10" fill="#8A949E">Normal</text><text x="${(cx + r).toFixed(0)}" y="${H}" text-anchor="middle" font-size="10" fill="#8A949E">Crisis</text></svg>`;
 }
+const PILL = { est: '#B9A8FF', cuff: '#FFB08A' };
+// Flat version of the scale (same spacing as the gauge): coloured segments, a dot per reading in its pill colour.
+function bpScale(marks) {
+  const segs = GAUGE_SEGS.map(([a, b, c], i) => `<span style="width:${(b - a) * 100}%;background:${c};${i === 0 ? 'border-radius:5px 0 0 5px' : i === 4 ? 'border-radius:0 5px 5px 0' : ''}"></span>`).join('');
+  const dots = marks.filter(Boolean).map((m) => `<span class="sdot" style="left:${(gaugeFrac(m.s, m.d) * 100).toFixed(1)}%;background:${m.c}"></span>`).join('');
+  return `<div class="scale" role="img" aria-label="Scale from normal to crisis">${segs}${dots}</div><div class="row small muted" style="font-size:10px"><span>Normal</span><span>Crisis</span></div>`;
+}
 // The last 7 days, each day's average of every reading (null when nothing was logged).
 function bpWeek(today = todayStr()) {
   const bp = bpEntries();
@@ -368,26 +375,14 @@ function viewBP() {
   ${syncNote()}
   ${crisis ? `<div class="card" style="border:1px solid #E5484D"><div class="h2" style="color:#FF8A8D">Reading at or above 180/120</div><div class="soft small">Re-check after 5 minutes seated. If it stays there, or you have chest pain, shortness of breath, or vision or speech changes, call 911. Otherwise contact your doctor today.</div></div>` : ''}
   <div class="card">
-    <div class="row eyebrow"><span>${hero ? hero.label : 'Blood pressure'}</span><span>${a30 && a7 && a30.n > a7.n ? `30-day ${Math.round(a30.s)}/${Math.round(a30.d)}` : ''}</span></div>
-    <div style="position:relative;margin-top:4px">
-      ${bpGauge(hero, est)}
-      <div style="position:absolute;left:0;right:0;bottom:16%;text-align:center">
-        <div class="big" style="font-size:40px;line-height:1.1">${hero ? `${hero.s}/${hero.d}` : '—'}</div>
-        <div class="small" style="color:${hero ? CAT_FILL[bpCat(hero.s, hero.d)[0]] : 'var(--muted)'}">${hero ? esc(bpDriver(hero.s, hero.d)) : 'Log a reading to start'}</div>
-        ${hero?.n ? `<div class="small muted">${hero.n} reading${hero.n === 1 ? '' : 's'}</div>` : ''}
-      </div>
+    <div class="grid2">
+      <div class="bpill" style="background:${PILL.est};color:#221A3D"><div class="t">Estimate now${estS ? ` ${esc(estS.sub.split(' · ')[0])}` : ''}</div><div class="v">${est ? `${est.s}/${est.d}` : '—'}</div><div class="c">${est ? esc(bpDriver(est.s, est.d)) : 'Needs Garmin heart rate'}</div></div>
+      <div class="bpill" style="background:${PILL.cuff};color:#3A1E10"><div class="t">Cuff${last ? ` · ${esc(timeOf(last.logged_at))}` : ''}</div><div class="v">${last ? `${last.systolic}/${last.diastolic}` : '—'}</div><div class="c">${last ? esc(bpDriver(+last.systolic, +last.diastolic)) : 'Log a reading'}</div></div>
     </div>
-    <div class="grid2" style="margin-top:10px">
-      <div class="tile"><div class="small muted"><span class="hollow"></span>Estimate now${estS ? ` ${esc(estS.sub.split(' · ')[0])}` : ''}</div><div class="num" style="font-size:18px">${est ? `${est.s}/${est.d}` : '—'}</div></div>
-      <div class="tile"><div class="small muted">Latest cuff${last ? ` · ${esc(timeOf(last.logged_at))}` : ''}</div><div class="num" style="font-size:18px">${last ? `${last.systolic}/${last.diastolic}` : '—'}</div></div>
-    </div>
-    <div class="week">${bpWeek().map((w) => `<div><div class="small ${w.d === 'Today' ? '' : 'muted'}">${esc(w.d)}</div><div class="wd" style="${w.s ? `background:${CAT_FILL[bpCat(w.s, w.di)[0]]}` : 'border:1.5px dashed #3A424B'}"></div><div class="num" style="font-size:11px;line-height:1.25">${w.s ? `${w.s}<br>${w.di}` : '&nbsp;'}</div></div>`).join('')}</div>
+    ${bpScale([last && { s: +last.systolic, d: +last.diastolic, c: PILL.cuff }, est && { ...est, c: PILL.est }])}
+    <div style="margin-top:10px">${bpBars(bp.slice(-12))}</div>
+    <div class="small muted">Each bar is one reading, bottom number to top. Dashed lines: 130/80 goal.</div>
     <button class="btn primary block" data-open="bp" style="margin-top:12px">Log reading</button>
-  </div>
-  <div class="card">
-    <div class="eyebrow">Recent readings</div>
-    <div style="margin-top:8px">${bpBars(bp.slice(-12))}</div>
-    <div class="small muted">Last ${Math.min(12, bp.length)} readings: each bar runs from diastolic (bottom) to systolic (top). Colour = AHA category (<span style="color:#3DDC97">normal</span>, <span style="color:#F2A600">elevated</span>, <span style="color:#F47230">stage 1</span>, <span style="color:#EC4647">stage 2</span>); dashed lines = 130/80 goal. Your doctor judges averages, not one reading.</div>
   </div>
   <div class="card">
     <div class="row eyebrow"><span>Last night · Garmin</span><span>${gm ? '' : 'no data yet'}</span></div>
@@ -865,7 +860,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=41');
+    const { importWhoop } = await import('./importer.js?v=42');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
