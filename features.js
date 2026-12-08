@@ -270,7 +270,13 @@ export function install(c) {
     const pairs = [];
     for (const [d, es] of Object.entries(byDay)) { const g = garmin(d); if (!g || FEATS.some((f) => g[f] == null)) continue; pairs.push({ x: FEATS.map((f) => +g[f]), sys: mean(es.map((e) => e.systolic)), dia: mean(es.map((e) => e.diastolic)) }); }
     const out = { n: pairs.length, need: 30 };
-    if (pairs.length < 30) return out;
+    if (pairs.length < 30) {
+      // Early estimate: the average of clean morning readings so far (Garmin starts shaping it at 30 paired mornings).
+      const days = Object.values(byDay), ss = days.map((es) => mean(es.map((e) => +e.systolic))), ds = days.map((es) => mean(es.map((e) => +e.diastolic)));
+      out.early = true; out.days = days.length;
+      if (days.length) { out.sys = mean(ss); out.dia = mean(ds); out.pm = days.length >= 3 ? Math.max(4, Math.round(sd(ss) || 0)) : 10; }
+      return out;
+    }
     const loo = (key) => { let em = 0, en = 0; pairs.forEach((p, i) => { const rest = pairs.filter((_, k) => k !== i), f = fit(rest.map((r) => r.x), rest.map((r) => r[key])); em += Math.abs((f ? f(p.x) : mean(rest.map((r) => r[key]))) - p[key]); en += Math.abs(mean(rest.map((r) => r[key])) - p[key]); }); return { model: em / pairs.length, naive: en / pairs.length }; };
     out.errS = loo('sys'); out.errD = loo('dia');
     out.useful = out.errS.model < out.errS.naive - 0.3;
@@ -280,9 +286,10 @@ export function install(c) {
   }
   function bpCard() {
     const m = bpModel();
-    if (m.n < m.need) return `<div class="card"><div class="eyebrow">Estimated blood pressure</div><div class="row" style="margin-top:6px"><div class="big muted">Locked</div><div class="num">${m.n} / ${m.need}</div></div>
+    if (m.early) return `<div class="card"><div class="row eyebrow"><span>Estimated blood pressure · early</span><span>${m.n} / ${m.need}</span></div>
+      <div class="big" style="margin-top:6px">${m.sys == null ? '—' : `${Math.round(m.sys)}/${Math.round(m.dia)}`} ${m.sys == null ? '' : `<span class="small muted">±${m.pm} mmHg</span>`}</div>
       <div style="height:6px;background:var(--line);border-radius:3px;margin-top:8px"><div style="width:${(m.n / m.need) * 100}%;height:6px;background:var(--accent);border-radius:3px"></div></div>
-      <div class="small muted" style="margin-top:8px">Needs ${m.need} mornings that have both a clean cuff reading (before 11 am, not marked confounded) and a full night of Garmin data.</div></div>`;
+      <div class="small muted" style="margin-top:8px">${m.sys == null ? 'Log a morning reading (before 11 am) to start the estimate.' : `For now this is your average over ${m.days} clean morning${m.days > 1 ? 's' : ''} (before 11 am, not marked confounded)${m.days < 3 ? ', so treat it loosely' : ''}.`} Garmin's sleep, HRV and heart-rate data starts shaping it once ${m.need} mornings pair with a full Garmin night (${m.n} so far). An estimate, not a measurement; the cuff is the real number.</div></div>`;
     const e = Math.round(m.useful ? m.errS.model : m.errS.naive);
     return `<div class="card"><div class="eyebrow">Estimated blood pressure · today</div>
       <div class="big" style="margin-top:6px">${m.sys == null ? '—' : `${Math.round(m.sys)}/${Math.round(m.dia)}`} <span class="small muted">±${e} mmHg</span></div>

@@ -1,7 +1,7 @@
-import { install } from './features.js?v=30';
+import { install } from './features.js?v=31';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=30') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=31') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -26,7 +26,7 @@ function toast(msg, action) {
   const t = $('#toast'); t.innerHTML = esc(msg) + (action ? ` <button id="toast-act" class="btn" style="height:30px;padding:0 8px;background:#0B0D10;color:#E8ECEF;margin-left:8px">${esc(action.label)}</button>` : '');
   t.classList.add('show'); t.style.pointerEvents = action ? 'auto' : 'none';
   if (action) $('#toast-act').onclick = () => { action.run(); t.classList.remove('show'); };
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.classList.remove('show'); t.style.pointerEvents = 'none'; }, action ? 5000 : 2200);
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.classList.remove('show'); t.style.pointerEvents = 'none'; }, action ? 8000 : 2200);
 }
 
 const CAT = {
@@ -515,9 +515,19 @@ async function insertEntry(row) {
   return data;
 }
 async function deleteEntry(id) {
+  const gone = S.entries.find((e) => String(e.id) === String(id));
   const { error } = await sb.from('entries').delete().eq('id', id);
   if (error) return toast('Could not delete: ' + error.message);
-  S.entries = S.entries.filter((e) => e.id !== +id); render();
+  S.entries = S.entries.filter((e) => String(e.id) !== String(id)); render();
+  if (gone) toast(gone.kind === 'bp' ? `Deleted ${gone.systolic}/${gone.diastolic}` : 'Deleted', { label: 'Undo', run: () => restoreEntry(gone) });
+}
+// Put a deleted entry back as it was (same time, values and notes; it gets a new row id).
+async function restoreEntry(e) {
+  const { id, created_at, ...row } = e;
+  const { data, error } = await sb.from('entries').insert(row).select().single();
+  if (error) return toast('Could not restore: ' + error.message);
+  S.entries.push(data); S.entries.sort((a, b) => new Date(a.logged_at) - new Date(b.logged_at)); render();
+  toast('Restored');
 }
 async function quickLog(name) {
   const q = QUICK[name] || { kind: catOf(name) === 'nicotine' ? 'vice' : 'drink' };
@@ -732,7 +742,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=30');
+    const { importWhoop } = await import('./importer.js?v=31');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
