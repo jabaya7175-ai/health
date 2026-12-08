@@ -1,7 +1,7 @@
-import { install } from './features.js?v=24';
+import { install } from './features.js?v=25';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=24') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=25') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -207,7 +207,7 @@ const cap = (s) => String(s).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperC
 function greet() { const h = new Date().getHours(); return h < 12 ? 'Morning, Joshua.' : h < 18 ? 'Afternoon, Joshua.' : 'Evening, Joshua.'; }
 function entryRow(e) {
   const v = e.kind === 'bp' ? `${e.systolic}/${e.diastolic}` : e.kind === 'weight' ? `${fmt(e.weight_lb, 1)} lb` : e.kcal ? `${Math.round(e.kcal)} kcal` : (+e.amount > 1 ? `×${+e.amount}` : '');
-  return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(timeOf(e.logged_at))} · ${esc(e.kind)}${e.source === 'garmin' ? ' · from Garmin' : ''}</div></div><div class="row"><span class="num small">${esc(v)}</span>${e.source === 'garmin' ? '' : `<button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button>`}</div></div>`;
+  return `<div class="item"><div><div>${esc(e.item)}${e.notes ? ` <span class="small muted">· ${esc(e.notes)}</span>` : ''}</div><div class="small muted">${esc(timeOf(e.logged_at))} · ${esc(e.kind)}${e.source === 'garmin' ? ' · from Garmin' : e.source === 'apple_health' ? ' · from Apple Health' : ''}</div></div><div class="row"><span class="num small">${esc(v)}</span>${e.source && e.source !== 'app' ? '' : `<button class="del" data-del="${e.id}" aria-label="Delete ${esc(e.item)}">×</button>`}</div></div>`;
 }
 const clock = (t) => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const localDate = (v) => new Date(String(v).replace(' ', 'T').slice(0, 19));
@@ -399,6 +399,13 @@ function viewSettings() {
     <div class="grid2"><button class="btn primary" data-sync="7">Sync now</button><button class="btn ghost" data-sync="120">Backfill 120 days</button></div>
     <p id="sync-status" class="small muted" role="status"></p>
   </div>
+  ${healthBridge() ? `<div class="card">
+    <div class="eyebrow">Apple Health</div>
+    <p class="soft small">Brings in blood-pressure readings from Apple Health, including ones you log in Garmin Connect if it writes to Apple Health. Read-only: nothing is written back. Log each reading in one place only.</p>
+    ${healthOn() ? `<p class="small">Connected. Readings come in with each sync.</p><div class="grid2"><button class="btn primary" data-hk-import>Import now</button><button class="btn ghost" data-hk-off>Turn off</button></div>`
+      : `<button class="btn primary block" data-hk-connect>Connect Apple Health</button>`}
+    <p id="hk-status" class="small muted" role="status"></p>
+  </div>` : ''}
   ${phone ? `<div class="card">
     <div class="eyebrow">Garmin key on this iPhone</div>
     <p class="soft small">Garmin refuses token requests from the sync server, so this iPhone asks for the token itself. The key stays in this iPhone's keychain and is never shown again.</p>
@@ -485,6 +492,21 @@ function syncNote() {
 }
 // The iPhone app (native shell) can fetch Garmin's token from the phone's own connection; Garmin refuses the server's.
 const garminBridge = () => (DEMO ? null : window.webkit?.messageHandlers?.garmin || null);
+// Apple Health (iPhone app only): blood-pressure readings stored there, e.g. by Garmin Connect. Read-only.
+const healthBridge = () => (DEMO ? null : window.webkit?.messageHandlers?.health || null);
+const healthOn = () => { try { return localStorage.getItem('appleHealthBP') === '1'; } catch { return false; } };
+async function importHealthBP(days = 30) {
+  const h = healthBridge(); if (!h || !healthOn()) return 0;
+  const r = await h.postMessage({ action: 'bp', days });
+  const mine = S.entries.filter((e) => e.kind === 'bp' && (e.source || 'app') === 'app');
+  const have = new Set(S.entries.map((e) => e.ext_id).filter(Boolean));
+  const rows = (r?.readings || []).filter((x) => !have.has('hk-' + x.uuid)).filter((x) => !mine.some((e) => Math.abs(new Date(e.logged_at) - new Date(x.start)) < 10 * 60000 && +e.systolic === x.sys && +e.diastolic === x.dia))
+    .map((x) => ({ kind: 'bp', item: 'Blood pressure', systolic: x.sys, diastolic: x.dia, amount: 1, notes: x.source ? `via ${x.source}` : '', logged_at: x.start, source: 'apple_health', ext_id: 'hk-' + x.uuid }));
+  if (!rows.length) return 0;
+  const { error } = await sb.from('entries').upsert(rows, { onConflict: 'owner,ext_id' });
+  if (error) throw new Error('Apple Health: ' + error.message);
+  return rows.length;
+}
 async function phoneKeyStatus() {
   const b = garminBridge(); if (!b) return false;
   if (S.garminKey == null) { try { S.garminKey = !!(await b.postMessage({ action: 'status' }))?.hasKey; } catch { S.garminKey = false; } }
@@ -510,10 +532,11 @@ async function garminSync(days = 7, quiet = true) {
       if (r.needToken) throw new Error('Garmin did not accept the token from this iPhone.');
     }
     const data = r.data;
+    let hk = 0; try { hk = await importHealthBP(); } catch (e) { data.errors = [...(data.errors || []), e.message]; }
     S.syncErr = null;
     await loadAll();
     const bad = Object.entries(data.endpoints || {}).filter(([, v]) => !String(v).startsWith('HTTP 200')).map(([k, v]) => `${k} ${v}`);
-    const msg = `Garmin: ${data.days} days, ${data.workouts} workouts${data.bp ? `, ${data.bp} BP readings` : ""}.` + (bad.length ? ` Problems: ${bad.join(', ')}` : '') + (data.errors?.length ? ` ${data.errors.join('; ')}` : '');
+    const msg = `Garmin: ${data.days} days, ${data.workouts} workouts${hk ? `; Apple Health: ${hk} BP readings` : ''}.` + (bad.length ? ` Problems: ${bad.join(', ')}` : '') + (data.errors?.length ? ` ${data.errors.join('; ')}` : '');
     if (st) st.textContent = msg; else if (!quiet || bad.length) toast(msg);
   } catch (e) {
     S.syncFailAt = Date.now(); S.syncErr = e.message;
@@ -593,6 +616,17 @@ document.addEventListener('click', async (ev) => {
   if (t.dataset.del) return deleteEntry(t.dataset.del);
   if (t.dataset.day) { S.dayOffset = Math.min(0, S.dayOffset + +t.dataset.day); return render(); }
   if (t.dataset.trend) { S.trendDays = +t.dataset.trend; return render(); }
+  if ('hkConnect' in t.dataset || 'hkImport' in t.dataset) {
+    const st = $('#hk-status');
+    try {
+      if ('hkConnect' in t.dataset) { await healthBridge().postMessage({ action: 'connect' }); try { localStorage.setItem('appleHealthBP', '1'); } catch {} }
+      if (st) st.textContent = 'Reading Apple Health…';
+      const n = await importHealthBP(365); await loadAll(); render();
+      const s2 = $('#hk-status'); if (s2) s2.textContent = n ? `${n} blood-pressure readings imported.` : 'No new blood-pressure readings in Apple Health.';
+    } catch (e) { const s2 = $('#hk-status'); if (s2) s2.textContent = 'Apple Health: ' + e.message; }
+    return;
+  }
+  if ('hkOff' in t.dataset) { try { localStorage.removeItem('appleHealthBP'); } catch {} return render(); }
   if ('gkeyClear' in t.dataset) { await garminBridge()?.postMessage({ action: 'clearKey' }); S.garminKey = false; return render(); }
   if ('syncnote' in t.dataset) { t.setAttribute('aria-expanded', String(t.classList.toggle('open'))); return; }
   if (t.dataset.sync) return garminSync(+t.dataset.sync, false);
@@ -629,7 +663,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=24');
+    const { importWhoop } = await import('./importer.js?v=25');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
