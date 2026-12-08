@@ -1,4 +1,4 @@
-import { install } from './features.js?v=19';
+import { install } from './features.js?v=20';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -143,9 +143,6 @@ function viewHome() {
   const d = addDays(todayStr(), S.dayOffset), m = metricsFor(d), latest = latestMetrics(), st = S.settings;
   const label = S.dayOffset === 0 ? 'TODAY' : S.dayOffset === -1 ? 'YESTERDAY' : new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }).toUpperCase();
   const es = entriesOn(d);
-  const kcal = es.reduce((s, e) => s + (+e.kcal || 0), 0), prot = es.reduce((s, e) => s + (+e.protein_g || 0), 0);
-  const water = countCat(es, 'water'), caf = countCat(es, 'caffeine');
-  const wkStart = addDays(d, -6), alcWeek = countCat(S.entries.filter((e) => entryDay(e) >= wkStart && entryDay(e) <= d), 'alcohol');
   const bp = bpEntries(), lastBp = bp[bp.length - 1];
   const wts = S.entries.filter((e) => e.kind === 'weight' && e.weight_lb), lastW = wts[wts.length - 1];
   const wAvg = mean(wts.filter((e) => entryDay(e) > addDays(d, -7) && entryDay(e) <= d).map((e) => +e.weight_lb));
@@ -158,12 +155,10 @@ function viewHome() {
     else if (m.hrv_ms && bh.m) { const p = Math.round(((m.hrv_ms - bh.m) / bh.m) * 100); brief.push(p <= -10 ? `HRV is ${-p}% under your 30-day baseline. Keep today easy.` : p >= 10 ? `HRV is ${p}% above baseline. Good day to push.` : 'HRV is at your baseline.'); }
     if (m.asleep_min != null && m.asleep_min < 390) brief.push(`Only ${hm(m.asleep_min)} asleep; aim for bed before 1 am tonight.`);
   } else brief.push(latest ? `No band data for this day yet. Latest is ${new Date(latest.date + 'T12:00').toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })} (${cap(latest.source)}).` : 'No band data yet. Import your Whoop history in Settings.');
-  const kLeft = st.kcal_target - kcal, pLeft = st.protein_target_g - prot;
-  if (S.dayOffset === 0) brief.push(`${kLeft >= 0 ? `${Math.round(kLeft)} kcal` : `${Math.round(-kLeft)} kcal over`} and ${Math.max(0, Math.round(pLeft))} g protein left today.`);
 
-  const logEntries = es.filter((e) => e.kind !== 'activity').reverse();
+  const logEntries = es.filter((e) => !HIDDEN_KINDS.includes(e.kind)).reverse();
   const wkts = S.workouts.filter((w) => String(w.started_at).slice(0, 10) === d);
-  const pills = (st.quick_items || Object.keys(QUICK)).map((q) => `<button class="pill" data-quick="${esc(q)}">${esc(q)}</button>`).join('');
+  const pills = quickItems().map((q) => `<button class="pill" data-quick="${esc(q)}">${esc(q)}</button>`).join('');
 
   return `
   <div class="topbar home">
@@ -198,24 +193,11 @@ function viewHome() {
     </a>
   </div>
 
-  <div class="card">
-    <div class="row eyebrow"><span>Food &amp; drink</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-open="food">Meal</button></div>
-    <div class="grid2" style="margin-top:8px">
-      <div class="row" style="justify-content:flex-start">${donut(kcal / st.kcal_target, Math.max(0, Math.round(kLeft)))}<div><div>kcal left</div><div class="small muted">${Math.round(kcal)} of ${st.kcal_target}</div></div></div>
-      <div class="row" style="justify-content:flex-start">${donut(prot / st.protein_target_g, Math.max(0, Math.round(pLeft)) + 'g')}<div><div>protein left</div><div class="small muted">${Math.round(prot)} of ${st.protein_target_g} g</div></div></div>
-    </div>
-    <div style="display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
-      <div class="glass-row"><span class="lab">Water</span>${glasses(Math.round(st.water_target_l / WATER_GLASS_L), water, 'var(--blue)', `Water ${water} glasses`)}<span class="val">${fmt(water * WATER_GLASS_L, 1)}/${fmt(st.water_target_l, 1)} L</span></div>
-      <div class="glass-row"><span class="lab">Caffeine</span>${glasses(st.caffeine_limit, caf, 'var(--coffee)', `Caffeine ${caf} of ${st.caffeine_limit}`)}<span class="val">${caf} / ${st.caffeine_limit}</span></div>
-      <div class="glass-row"><span class="lab">Alcohol</span>${glasses(st.weekly_alcohol_limit, alcWeek, 'var(--amber)', `Alcohol ${alcWeek} this week`)}<span class="val">${alcWeek} wk</span></div>
-    </div>
-    <div class="pills" style="margin-top:12px">${pills}</div>
-  </div>
-
   <!--coach-->
   <div class="row" style="margin-top:18px"><div class="h1">Logged</div><span class="small muted">${logEntries.length || ''}</span></div>
+  ${pills ? `<div class="pills" style="margin:4px 0 10px">${pills}</div>` : ''}
   <div class="card list">
-    ${logEntries.map(entryRow).join('') || '<div class="empty">Nothing logged yet. Tap + or a pill above.</div>'}
+    ${logEntries.map(entryRow).join('') || '<div class="empty">Nothing logged yet. Tap + to log blood pressure, weight or a note.</div>'}
   </div>`;
 }
 const cap = (s) => String(s).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -261,7 +243,7 @@ function myDay(d, m, wkts, es) {
       ${stat(m.intensity_min != null ? fmt(m.intensity_min) : '—', 'intensity min')}
     </div>` : m ? `<div class="daystats">${stat(fmt(m.day_strain, 1), 'day strain')}${stat(fmt(m.energy_kcal), 'kcal burned')}${stat(String(acts.length), acts.length === 1 ? 'activity' : 'activities')}${stat(hm(acts.reduce((s, a) => s + (a.min || 0), 0)), 'active time')}</div>` : '';
   return `<div class="card">
-    <div class="row eyebrow"><span>My day</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-open="activity">+ Activity</button></div>
+    <div class="eyebrow">My day</div>
     ${((t) => t ? `<div style="margin-top:8px">${t}</div>` : '')(timeline(d, m, wkts, es))}
     <div class="acts">${rows}</div>
     ${stats}
@@ -336,10 +318,7 @@ function viewTrends() {
   const exMin = (a, b, len) => (S.workouts.filter((w) => { const d = String(w.started_at).slice(0, 10); return d >= a && d <= b; }).reduce((s, w) => s + (+w.duration_min || 0), 0) + inRange(a, b).filter((e) => e.kind === 'activity').reduce((s, e) => s + (+e.amount || 0), 0)) / len;
   const tennis = (a, b) => S.workouts.filter((w) => w.activity === 'tennis' && String(w.started_at).slice(0, 10) >= a && String(w.started_at).slice(0, 10) <= b).length + inRange(a, b).filter((e) => e.kind === 'activity' && /tennis/i.test(e.item)).length;
   const rows = [
-    ['Drinks / week', perDay(cur, 'alcohol', n) * 7, perDay(prev, 'alcohol', 28) * 7, 1],
     ['Nicotine / day', perDay(cur, 'nicotine', n), perDay(prev, 'nicotine', 28), 1],
-    ['Caffeine / day', perDay(cur, 'caffeine', n), perDay(prev, 'caffeine', 28), 1],
-    ['Water L / day', perDay(cur, 'water', n) * WATER_GLASS_L, perDay(prev, 'water', 28) * WATER_GLASS_L, 1],
     ['Exercise min / day', exMin(start, end, n), exMin(prevStart, prevEnd, 28), 0],
     ['Tennis / week', (tennis(start, end) / n) * 7, (tennis(prevStart, prevEnd) / 28) * 7, 1],
   ];
@@ -407,8 +386,8 @@ function viewSettings() {
   <div class="topbar"><div class="h1">Settings</div><a href="#home" class="muted" style="padding:12px 0">Done</a></div>
   <form class="card" id="settings-form">
     <div class="eyebrow">Daily targets</div>
-    ${f('kcal_target', 'Calories')}${f('protein_target_g', 'Protein (g)')}${f('water_target_l', 'Water (L)', 0.25)}${f('caffeine_limit', 'Caffeine limit (cups/day)')}${f('weekly_alcohol_limit', 'Alcohol limit (drinks/week)')}${f('steps_target', 'Steps')}
-    <label for="s-quick">Quick-log pills (comma separated, in order)</label><input id="s-quick" name="quick" value="${esc((st.quick_items || []).join(', '))}">
+    ${f('steps_target', 'Steps')}
+    <label for="s-quick">Quick-log pills (comma separated, in order)</label><input id="s-quick" name="quick" value="${esc(quickItems().join(', '))}">
     <button class="btn primary block" style="margin-top:14px">Save</button>
   </form>
   <div class="card">
@@ -434,7 +413,10 @@ function viewSettings() {
 }
 
 // ---------- log sheet ----------
-const LOG_KINDS = { food: 'Food', drink: 'Drink', vice: 'Vice', bp: 'Blood pressure', weight: 'Weight', activity: 'Activity', note: 'Note' };
+// Food, drinks and workouts are not logged here: workouts come from Garmin, and food/drink tracking was dropped.
+const LOG_KINDS = { bp: 'Blood pressure', weight: 'Weight', vice: 'Nicotine', note: 'Note' };
+const HIDDEN_KINDS = ['food', 'drink', 'activity'];
+const quickItems = () => { const v = (S.settings?.quick_items || []).filter((q) => (QUICK[q]?.kind || (catOf(q) === 'nicotine' ? 'vice' : 'drink')) === 'vice'); return v.length ? v : ['Nicotine pouch']; };
 function nowLocalInput(d) {
   const base = d && d !== todayStr() ? new Date(d + 'T12:00') : new Date();
   return `${ymd(base)}T${pad(base.getHours())}:${pad(base.getMinutes())}`;
@@ -455,7 +437,7 @@ function sheetForm(kind) {
   }[kind];
   return `<form id="log-form" data-kind="${kind}">${body}${kind === 'note' ? '' : `<label for="f-notes">Notes</label><input id="f-notes" name="notes">`}${t}<button class="btn primary block" style="margin-top:14px">Save</button></form>`;
 }
-function openSheet(kind = 'food') {
+function openSheet(kind = 'bp') {
   $('#sheet').hidden = false;
   $('#sheet-title').textContent = 'Log';
   $('#sheet-body').innerHTML = `<div class="tabs-k">${Object.entries(LOG_KINDS).map(([k, l]) => `<button class="pill ${k === kind ? 'on' : ''}" data-kind-tab="${k}">${l}</button>`).join('')}</div>${sheetForm(kind)}`;
@@ -563,7 +545,7 @@ window.addEventListener('resize', () => { const r = $('#rings'); if (r) r.parent
 
 document.addEventListener('click', async (ev) => {
   const t = ev.target.closest('button, a'); if (!t) return;
-  if (t.id === 'fab') return openSheet('food');
+  if (t.id === 'fab') return openSheet('bp');
   if (t.id === 'sheet-close') return closeSheet();
   if (t.dataset.kindTab) return openSheet(t.dataset.kindTab);
   if (t.dataset.open) return openSheet(t.dataset.open);
@@ -597,8 +579,7 @@ document.addEventListener('submit', async (ev) => {
   if (f.id === 'settings-form') {
     ev.preventDefault();
     const fd = Object.fromEntries(new FormData(f));
-    const upd = { kcal_target: +fd.kcal_target, protein_target_g: +fd.protein_target_g, water_target_l: +fd.water_target_l, caffeine_limit: +fd.caffeine_limit,
-      weekly_alcohol_limit: +fd.weekly_alcohol_limit, steps_target: +fd.steps_target, quick_items: fd.quick.split(',').map((s) => s.trim()).filter(Boolean), updated_at: new Date().toISOString() };
+    const upd = { steps_target: +fd.steps_target, quick_items: fd.quick.split(',').map((s) => s.trim()).filter(Boolean), updated_at: new Date().toISOString() };
     const { data, error } = await sb.from('settings').update(upd).eq('owner', S.user.id).select().single();
     if (error) return toast('Could not save: ' + error.message);
     S.settings = data; toast('Settings saved');
@@ -608,7 +589,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=19');
+    const { importWhoop } = await import('./importer.js?v=20');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;

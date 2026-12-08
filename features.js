@@ -19,22 +19,21 @@ export function install(c) {
   // ---------- context sent to the coach ----------
   function context() {
     const t = todayStr(), st = S.settings, es = entriesOn(t);
-    const eaten = sum(es, 'kcal'), prot = sum(es, 'protein_g'), wk = range(addDays(t, -6), t);
+    const wk = range(addDays(t, -6), t);
     const w = S.daily.filter((r) => r.source === 'whoop');
     const wts = S.entries.filter((e) => e.kind === 'weight' && e.weight_lb);
-    const foods = {}; for (const e of S.entries.filter((e) => e.kind === 'food')) foods[e.item] = (foods[e.item] || 0) + 1;
     return {
       now: new Date().toString().slice(0, 21), today: t,
-      targets: { kcal: st.kcal_target, protein_g: st.protein_target_g, steps: st.steps_target, water_l: st.water_target_l, caffeine_limit: st.caffeine_limit, weekly_alcohol_limit: st.weekly_alcohol_limit },
-      today_so_far: { kcal_eaten: Math.round(eaten), kcal_remaining: Math.round(st.kcal_target - eaten), protein_eaten_g: Math.round(prot), protein_remaining_g: Math.round(st.protein_target_g - prot), entries: es.map((e) => ({ time: new Date(e.logged_at).toTimeString().slice(0, 5), kind: e.kind, item: e.item, amount: +e.amount, kcal: e.kcal, protein_g: e.protein_g })) },
-      last_7_days_logged: { alcohol_drinks: countCat(wk, 'alcohol'), nicotine: countCat(wk, 'nicotine'), caffeine: countCat(wk, 'caffeine'), water_glasses: countCat(wk, 'water') },
+      note: 'Food and drinks are not tracked in this app; do not ask about or estimate meals, calories, water, caffeine or alcohol.',
+      targets: { steps: st.steps_target },
+      today_logged: es.filter((e) => !['food', 'drink', 'activity'].includes(e.kind)).map((e) => ({ time: new Date(e.logged_at).toTimeString().slice(0, 5), kind: e.kind, item: e.item, amount: +e.amount })),
+      last_7_days_logged: { nicotine: countCat(wk, 'nicotine') },
       garmin_last_14_days: S.daily.filter((r) => r.source === 'garmin' && r.date >= addDays(t, -13)).map((r) => ({ date: r.date, sleep_score: r.sleep_performance_pct, asleep_min: r.asleep_min, nap_min: r.nap_min || undefined, bedtime: r.sleep_onset?.slice(11, 16), hrv_ms: r.hrv_ms, rhr: r.rhr_bpm, stress_avg: r.stress_avg, body_battery_high: r.body_battery_high, steps: r.steps })),
       workouts_last_14_days: S.workouts.filter((x) => String(x.started_at).slice(0, 10) >= addDays(t, -13)).map((x) => ({ start: x.started_at, activity: x.activity, min: x.duration_min, avg_hr: x.avg_hr, source: x.source })),
       bp_cuff_last_10: bpEntries().slice(-10).map((e) => ({ at: e.logged_at.slice(0, 16), sys: e.systolic, dia: e.diastolic, pulse: e.pulse, notes: e.notes })),
       weight: { latest_lb: wts.at(-1)?.weight_lb ?? null, avg7_lb: mean(wts.filter((e) => entryDay(e) > addDays(t, -7)).map((e) => +e.weight_lb)), start_lb: st.start_weight_lb, goal_lb: st.goal_weight_lb },
       whoop_history_baseline: w.length ? { nights: w.length, from: w[0].date, to: w.at(-1).date, hrv_ms: Math.round(mean(w.map((r) => r.hrv_ms))), rhr: Math.round(mean(w.map((r) => r.rhr_bpm))), asleep_min: Math.round(mean(w.map((r) => r.asleep_min))), recovery_pct: Math.round(mean(w.map((r) => r.recovery_pct))) } : null,
       labs_latest: latestLabs().map((l) => ({ marker: l.marker, value: +l.value, unit: l.unit, range: l.ref_text, date: l.drawn_on, previous: l.prev ? +l.prev.value : null })),
-      foods_logged_most: Object.entries(foods).sort((a, b) => b[1] - a[1]).slice(0, 12).map((x) => x[0]),
     };
   }
   async function callCoach(body) {
@@ -149,11 +148,9 @@ export function install(c) {
     const es = entriesOn(d), st = S.settings, g = garmin(d), out = [];
     const add = (ok, label, pts) => out.push({ ok: !!ok, label, pts });
     add(es.some((e) => e.kind === 'weight'), 'Morning weigh-in', 5);
-    add(es.filter((e) => e.kind === 'food').length >= 2, 'Logged at least 2 meals', 10);
-    add(sum(es, 'protein_g') >= st.protein_target_g, `Protein ${st.protein_target_g} g`, 20);
     add(g?.steps >= st.steps_target, `${Number(st.steps_target).toLocaleString()} steps`, 15);
     add(g?.asleep_min >= 420, '7+ hours asleep', 10);
-    add(es.length > 0 && !es.some((e) => ['alcohol', 'nicotine'].includes(catOf(e.item))), 'No alcohol or nicotine', 25);
+    add(!es.some((e) => catOf(e.item) === 'nicotine'), 'No nicotine', 25);
     return out;
   }
   const avg7 = (d) => mean(S.entries.filter((e) => e.kind === 'weight' && e.weight_lb && entryDay(e) > addDays(d, -7) && entryDay(e) <= d).map((e) => +e.weight_lb));
@@ -211,25 +208,20 @@ export function install(c) {
       row('Resting HR', band(start, 7, 'rhr_bpm'), band(pS, 28, 'rhr_bpm')),
       row('Body Battery high', band(start, 7, 'body_battery_high'), band(pS, 28, 'body_battery_high')),
       row('Steps / day', band(start, 7, 'steps'), band(pS, 28, 'steps')),
-      row('Drinks / week', countCat(cur, 'alcohol'), countCat(prev, 'alcohol') / 4, 1),
       row('Nicotine / day', countCat(cur, 'nicotine') / 7, countCat(prev, 'nicotine') / 28, 1),
-      row('Caffeine / day', countCat(cur, 'caffeine') / 7, countCat(prev, 'caffeine') / 28, 1),
-      row('kcal / logged day', perDay(cur.filter((e) => e.kcal), 'kcal', 7), perDay(prev.filter((e) => e.kcal), 'kcal', 28)),
-      row('Protein g / logged day', perDay(cur.filter((e) => e.protein_g), 'protein_g', 7), perDay(prev.filter((e) => e.protein_g), 'protein_g', 28)),
       row('Systolic (cuff)', bpAvg(start, end, 'systolic'), bpAvg(pS, pE, 'systolic')),
       row('Diastolic (cuff)', bpAvg(start, end, 'diastolic'), bpAvg(pS, pE, 'diastolic')),
       row('Weight 7-day avg (lb)', avg7(end), avg7(pE), 1),
-    ], protein_days_hit: days(start, 7).filter((d) => sum(entriesOn(d), 'protein_g') >= st.protein_target_g).length,
+    ],
       workouts: S.workouts.filter((w) => { const d = String(w.started_at).slice(0, 10); return d >= start && d <= end; }).map((w) => ({ activity: w.activity, min: w.duration_min })) };
   }
   VIEWS.weekly = () => {
     const w = weekStats();
     return `<div class="topbar"><div class="h1">Weekly report</div><a href="#more" class="muted" style="padding:12px 0">Back</a></div>
     <div class="small muted">${esc(w.start)} to ${esc(w.end)} · compared with the 4 weeks before</div>
-    <div class="grid3" style="margin-top:12px">${[w.rows[0], w.rows[6], w.rows[13]].map((r) => `<div class="card" style="margin:0"><div class="big">${fmt(r.cur, r.dp)}</div><div class="small muted">${esc(r.label)}</div></div>`).join('')}</div>
+    <div class="grid3" style="margin-top:12px">${[w.rows[0], w.rows[5], w.rows[9]].map((r) => `<div class="card" style="margin:0"><div class="big">${fmt(r.cur, r.dp)}</div><div class="small muted">${esc(r.label)}</div></div>`).join('')}</div>
     <div class="card table"><div class="tr eyebrow" style="border-top:0"><span>Metric</span><span>This week</span><span>Prior 4 wk</span></div>
       ${w.rows.map((r) => `<div class="tr"><span>${esc(r.label)}</span><span>${fmt(r.cur, r.dp)}</span><span class="muted">${fmt(r.prev, r.dp)}</span></div>`).join('')}
-      <div class="tr"><span>Protein target hit</span><span>${w.protein_days_hit} / 7</span><span></span></div>
       <div class="tr"><span>Workouts</span><span>${w.workouts.length}</span><span></span></div></div>
     <div class="card"><div class="row eyebrow"><span>Coach summary</span><button class="btn ghost" style="height:32px;padding:0 10px;font-size:12px" data-ask="weekly">${S.busy === 'weekly' ? 'Writing…' : 'Write it'}</button></div>
       ${S.weeklyText ? `<div class="soft" style="white-space:pre-wrap;margin-top:8px">${esc(S.weeklyText)}</div>` : '<div class="empty">Tap "Write it" for a short read of the week.</div>'}</div>
@@ -238,14 +230,13 @@ export function install(c) {
 
   // ---------- coach ----------
   VIEWS.coach = () => `<div class="topbar"><div class="h1">Coach</div><span class="small muted">${S.settings.last_garmin_sync ? 'Data synced ' + new Date(S.settings.last_garmin_sync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</span></div>
-    <div class="pills"><button class="pill" data-ask="brief">Morning brief</button><button class="pill" data-ask="meal">Next meal</button><a class="pill" href="#weekly" style="display:flex;align-items:center;text-decoration:none">Weekly report</a></div>
+    <div class="pills"><button class="pill" data-ask="brief">Morning brief</button><a class="pill" href="#weekly" style="display:flex;align-items:center;text-decoration:none">Weekly report</a></div>
     <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px;padding-bottom:70px">
       ${S.chat.length ? S.chat.map((m) => `<div style="align-self:${m.role === 'user' ? 'flex-end' : 'flex-start'};max-width:88%;background:${m.role === 'user' ? 'var(--accent-d)' : 'var(--card)'};border-radius:16px;padding:10px 14px;white-space:pre-wrap">${m.kind !== 'chat' && m.role === 'assistant' ? `<div class="eyebrow" style="color:var(--accent)">${esc({ brief: 'Morning brief', meal: 'Next meal', weekly: 'Weekly summary', food: 'Meal logged' }[m.kind] || '')}</div>` : ''}${esc(m.content)}</div>`).join('') : '<div class="card"><div class="empty">Ask about your own data, e.g. "How did my sleep compare on drinking nights?" Or send a photo of a meal to log it.</div></div>'}
       ${S.busy && S.busy !== 'weekly' ? '<div class="muted small">Thinking…</div>' : ''}
       ${S.chatError ? `<div class="card" style="border:1px solid var(--amber)">${esc(S.chatError)}</div>` : ''}
     </div>
     <form id="chat-form" style="position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line);padding:8px 12px"><div style="max-width:520px;margin:0 auto;display:flex;gap:8px;align-items:center">
-      <label for="food-file" class="btn ghost" style="display:flex;align-items:center;margin:0;color:var(--ink);font-size:13px">Photo</label><input id="food-file" type="file" accept="image/*" style="position:absolute;left:-9999px;width:1px">
       <label for="chat-text" style="position:absolute;left:-9999px">Ask your coach</label><input id="chat-text" name="text" placeholder="Ask about your data…" autocomplete="off">
       <button class="btn primary">Send</button></div></form>`;
 
@@ -295,7 +286,7 @@ export function install(c) {
   // ---------- extend existing screens ----------
   const home0 = VIEWS.home, health0 = VIEWS.health;
   VIEWS.home = () => home0().replace('<!--coach-->',
-    `<div class="card"><div class="row eyebrow"><span>Coach</span><a href="#coach" style="color:var(--muted);text-decoration:none">›</a></div><div class="pills" style="margin-top:8px"><button class="pill primary" data-ask="meal">Next meal</button><button class="pill" data-ask="brief">Morning brief</button><label for="home-food-file" class="pill" style="display:flex;align-items:center;margin:0;color:var(--ink)">Meal photo</label><input id="home-food-file" type="file" accept="image/*" style="position:absolute;left:-9999px;width:1px"></div></div>`);
+    `<div class="card"><div class="row eyebrow"><span>Coach</span><a href="#coach" style="color:var(--muted);text-decoration:none">›</a></div><div class="pills" style="margin-top:8px"><button class="pill primary" data-ask="brief">Morning brief</button><a class="pill" href="#weekly" style="display:flex;align-items:center;text-decoration:none">Weekly report</a></div></div>`);
   VIEWS.health = () => health0().replace('<a class="card" href="#history"', bpCard() + `<a class="card" href="#labs" style="display:flex;justify-content:space-between;text-decoration:none;color:inherit"><span>Labs <span class="small muted">· ${latestLabs().length} markers</span></span><span class="muted">›</span></a><a class="card" href="#history"`);
 
   // ---------- events ----------
