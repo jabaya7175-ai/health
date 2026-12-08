@@ -1,4 +1,4 @@
-import { install } from './features.js?v=18';
+import { install } from './features.js?v=19';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -401,7 +401,7 @@ function viewHistory() {
 }
 
 function viewSettings() {
-  const st = S.settings;
+  const st = S.settings, phone = !!garminBridge();
   const f = (k, l, step = 1) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" type="number" inputmode="decimal" step="${step}" value="${esc(st[k])}">`;
   return `
   <div class="topbar"><div class="h1">Settings</div><a href="#home" class="muted" style="padding:12px 0">Done</a></div>
@@ -417,6 +417,12 @@ function viewSettings() {
     <div class="grid2"><button class="btn primary" data-sync="7">Sync now</button><button class="btn ghost" data-sync="120">Backfill 120 days</button></div>
     <p id="sync-status" class="small muted" role="status"></p>
   </div>
+  ${phone ? `<div class="card">
+    <div class="eyebrow">Garmin key on this iPhone</div>
+    <p class="soft small">Garmin refuses token requests from the sync server, so this iPhone asks for the token itself. The key stays in this iPhone's keychain and is never shown again.</p>
+    ${S.garminKey ? `<p class="small">Key saved on this iPhone.</p><button class="btn ghost" data-gkey-clear>Remove key</button>`
+      : `<form id="gkey-form"><label for="gkey">Personal API key (from Garmin Connect › Settings › Personal API Key)</label><input id="gkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn primary block" style="margin-top:8px">Save key on this iPhone</button></form>`}
+  </div>` : ''}
   <div class="card">
     <div class="eyebrow">Import Whoop history</div>
     <p class="soft small">In the Whoop app: More › App Settings › Data Export. Pick the .zip you receive (or its CSV files). Re-importing updates rows instead of duplicating them.</p>
@@ -486,17 +492,39 @@ function syncLabel() {
 // 2. a failed sync is one quiet line under the header; tap it for Garmin's full message
 function syncNote() {
   if (!S.syncErr) return '';
-  const e = S.syncErr, short = /HTTP 5\d\d|Garmin's server/.test(e) ? "Garmin's server isn't answering. Retrying automatically."
+  const e = S.syncErr, short = /from this iPhone/.test(e) ? 'Garmin refused the token request from this iPhone.'
+    : /HTTP 5\d\d|sync server/.test(e) ? (garminBridge() && !S.garminKey ? 'Garmin blocks the sync server. Add your Garmin key in Settings on this iPhone.' : garminBridge() ? 'Garmin sync failed. Retrying automatically.' : "Garmin blocks the sync server. Open the iPhone app to sync.")
     : /HTTP 40[13]|rejected/.test(e) ? 'Garmin rejected the API key. Replace it in Supabase.'
     : /HTTP 429|too many/.test(e) ? 'Garmin is rate-limiting. Retrying later.' : 'Garmin sync failed. Retrying automatically.';
   return `<button class="syncnote" data-syncnote aria-expanded="false"><span class="dot"></span><span class="s">${esc(short)}</span><span class="full">${esc(e)}</span></button>`;
+}
+// The iPhone app (native shell) can fetch Garmin's token from the phone's own connection; Garmin refuses the server's.
+const garminBridge = () => window.webkit?.messageHandlers?.garmin || null;
+async function phoneKeyStatus() {
+  const b = garminBridge(); if (!b) return false;
+  if (S.garminKey == null) { try { S.garminKey = !!(await b.postMessage({ action: 'status' }))?.hasKey; } catch { S.garminKey = false; } }
+  return S.garminKey;
+}
+async function invokeSync(body) {
+  const { data, error } = await sb.functions.invoke('garmin-sync', { body });
+  if (!error) return { data };
+  let b = {}; try { b = await error.context.json(); } catch {}
+  if (b.needToken) return { needToken: true };
+  throw new Error(b.error || error.message);
 }
 async function garminSync(days = 7, quiet = true) {
   if (S.syncing) return; S.syncing = true; if (!quiet) render();
   const st = $('#sync-status'); if (st) st.textContent = `Syncing ${days} days…`;
   try {
-    const { data, error } = await sb.functions.invoke('garmin-sync', { body: { days } });
-    if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch {} throw new Error(msg); }
+    const phone = await phoneKeyStatus();
+    let r = await invokeSync(phone ? { days, clientToken: true } : { days });
+    if (r.needToken) {
+      const t = await garminBridge().postMessage({ action: 'token' });
+      if (t?.status !== 200) throw new Error(`Garmin token request from this iPhone failed (HTTP ${t?.status}). ${String(t?.body || '').replace(/<[^>]*>/g, ' ').slice(0, 140)}`);
+      r = await invokeSync({ days, token: t.body });
+      if (r.needToken) throw new Error('Garmin did not accept the token from this iPhone.');
+    }
+    const data = r.data;
     S.syncErr = null;
     await loadAll();
     const bad = Object.entries(data.endpoints || {}).filter(([, v]) => !String(v).startsWith('HTTP 200')).map(([k, v]) => `${k} ${v}`);
@@ -543,6 +571,7 @@ document.addEventListener('click', async (ev) => {
   if (t.dataset.del) return deleteEntry(t.dataset.del);
   if (t.dataset.day) { S.dayOffset = Math.min(0, S.dayOffset + +t.dataset.day); return render(); }
   if (t.dataset.trend) { S.trendDays = +t.dataset.trend; return render(); }
+  if ('gkeyClear' in t.dataset) { await garminBridge()?.postMessage({ action: 'clearKey' }); S.garminKey = false; return render(); }
   if ('syncnote' in t.dataset) { t.setAttribute('aria-expanded', String(t.classList.toggle('open'))); return; }
   if (t.dataset.sync) return garminSync(+t.dataset.sync, false);
   if (t.id === 'signout') { await sb.auth.signOut(); location.hash = ''; return; }
@@ -579,7 +608,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=18');
+    const { importWhoop } = await import('./importer.js?v=19');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
@@ -610,6 +639,18 @@ function openRecovery() {
   $('#sheet').hidden = false; $('#sheet-title').textContent = 'Set a new password';
   $('#sheet-body').innerHTML = pwForm('New password (at least 8 characters)');
 }
+document.addEventListener('submit', async (ev) => {
+  if (ev.target.id !== 'gkey-form') return;
+  ev.preventDefault();
+  const inp = $('#gkey'), key = inp.value.trim(); inp.value = '';
+  if (!key) return;
+  try {
+    const r = await garminBridge().postMessage({ action: 'setKey', key });
+    if (!r?.ok) return toast('Could not save the key on this iPhone');
+    S.garminKey = true; S.syncFailAt = 0; S.syncErr = null; toast('Key saved on this iPhone'); render();
+    garminSync(7, false);
+  } catch (e) { toast('Could not save the key: ' + e.message); }
+});
 document.addEventListener('submit', async (ev) => {
   if (ev.target.id !== 'pw-form') return;
   ev.preventDefault();

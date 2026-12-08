@@ -50,10 +50,16 @@ Deno.serve(async (req) => {
   const { data: u } = await sb.auth.getUser();
   if (!u?.user) return json({ error: "Not signed in." }, 401);
 
-  let days = 7;
-  try { const b = await req.json(); days = Math.min(365, Math.max(1, Number(b?.days) || 7)); } catch { /* default */ }
+  let days = 7, given = "", clientToken = false;
+  try {
+    const b = await req.json();
+    days = Math.min(365, Math.max(1, Number(b?.days) || 7));
+    given = typeof b?.token === "string" ? b.token : "";
+    clientToken = b?.clientToken === true;
+  } catch { /* default */ }
   const end = ymd(new Date()), start = addDays(end, -(days - 1));
   const report: Record<string, string> = {};
+  const errs0: string[] = [];
 
   // 1. Access token. Garmin's tokens last 24 hours, so one is kept (server-side only) and reused instead of
   //    asking for a new one on every sync. After a failure the function waits before asking Garmin again.
@@ -67,7 +73,7 @@ Deno.serve(async (req) => {
     if (!tr.ok) {
       const hint = tr.status === 401 || tr.status === 403 ? "Garmin rejected the API key; it may have been replaced or revoked."
         : tr.status === 429 ? "Garmin says too many requests."
-        : tr.status >= 500 ? "Garmin's server failed; this is on Garmin's side, not the key." : "";
+        : tr.status >= 500 ? "Garmin refused the request from the sync server; it has done this to cloud hosts since Dec 3. Get the token from the iPhone app instead." : "";
       // Tell a general Garmin failure from one tied to this key: ask once with a key that cannot be valid.
       let probe = "";
       if (tr.status >= 500) {
@@ -77,13 +83,25 @@ Deno.serve(async (req) => {
       await admin.from("garmin_auth").upsert({ owner: u.user.id, token: null, token_expires: null, last_fail: new Date().toISOString(), last_fail_msg: msg, updated_at: new Date().toISOString() });
       return { error: msg };
     }
-    const t = body.replace(/^"|"$/g, "");
-    let exp = now + 23 * 3600 * 1000;
+    return await keep(body);
+  }
+  // Store a token (Garmin returns it as plain text) with its expiry, read from the JWT when possible.
+  async function keep(text: string): Promise<{ token: string }> {
+    const t = text.trim().replace(/^"|"$/g, "");
+    let exp = Date.now() + 23 * 3600 * 1000;
     try { const p = JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); if (p.exp) exp = p.exp * 1000; } catch { /* not a readable JWT: assume 23 hours */ }
     await admin.from("garmin_auth").upsert({ owner: u.user.id, token: t, token_expires: new Date(exp).toISOString(), last_fail: null, last_fail_msg: null, updated_at: new Date().toISOString() });
     return { token: t };
   }
   let token: string | undefined = saved?.token && saved.token_expires && new Date(saved.token_expires).getTime() - now > 10 * 60 * 1000 ? saved.token : undefined;
+  if (given) {
+    // A token the iPhone app fetched from its own connection.
+    const t = given.trim().replace(/^"|"$/g, "");
+    if (t.length < 20 || t.length > 20000 || /\s/.test(t)) return json({ error: "The token from the iPhone looks wrong: " + t.slice(0, 80) }, 400);
+    token = (await keep(t)).token;
+  } else if (!token && clientToken) {
+    return json({ needToken: true }, 428);   // the app will get one from the phone and call again
+  }
   if (!token) {
     const since = saved?.last_fail ? (now - new Date(saved.last_fail).getTime()) / 60000 : Infinity;
     if (since < WAIT_MIN) return json({ error: `${saved.last_fail_msg} Waiting ${Math.ceil(WAIT_MIN - since)} more min before asking Garmin again.`, waiting: true }, 429);
@@ -97,6 +115,7 @@ Deno.serve(async (req) => {
     const probe = await fetch(`${GARMIN}/usersummary-service/v2/dailysummaries?startDate=${end}&endDate=${end}`, { headers: H });
     await probe.body?.cancel();
     if (probe.status === 401 || probe.status === 403) {
+      if (clientToken && !given) { await admin.from("garmin_auth").update({ token: null, token_expires: null }).eq("owner", u.user.id); return json({ needToken: true }, 428); }
       const r = await freshToken();
       if (!r.token) return json({ error: r.error }, 502);
       H = { Authorization: `Bearer ${r.token}`, Accept: "application/json" };
@@ -191,8 +210,9 @@ Deno.serve(async (req) => {
   for (const a of acts) { const st = localTs(a.startTimeLocal); if (st) raw.push({ kind: "activity", date: st.slice(0, 10) + "", payload: a }); }
 
   // 6. save (RLS: rows land under the signed-in owner)
+  if (report.daily?.startsWith("HTTP 5") && !Object.keys(day).length) errs0.push("Garmin also refused the data requests from the sync server (" + report.daily + ").");
   const rows = Object.values(day).filter((x) => Object.entries(x).some(([k, v]) => k !== "date" && k !== "source" && v != null));
-  const errs: string[] = [];
+  const errs: string[] = [...errs0];
   if (rows.length) { const { error } = await sb.from("daily_metrics").upsert(rows, { onConflict: "owner,date,source" }); if (error) errs.push("daily_metrics: " + error.message); }
   if (workouts.length) { const { error } = await sb.from("workouts").upsert(workouts, { onConflict: "owner,source,started_at" }); if (error) errs.push("workouts: " + error.message); }
   // raw: one row per kind+date (last wins)
