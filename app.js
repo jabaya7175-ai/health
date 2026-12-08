@@ -1,7 +1,7 @@
-import { install } from './features.js?v=40';
+import { install } from './features.js?v=41';
 // ?demo=1 runs the app on made-up, in-memory data (used by the iPhone-simulator test); nothing reaches the real database.
 const DEMO = new URLSearchParams(location.search).has('demo');
-const { createClient } = DEMO ? await import('./demo.js?v=40') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
+const { createClient } = DEMO ? await import('./demo.js?v=41') : await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm');
 if (DEMO) document.documentElement.classList.add('demo');
 
 // Public, browser-safe credentials. Row-level security limits every row to its owner.
@@ -297,6 +297,37 @@ function bpCat(sys, dia) {
   if (sys >= 120) return ['Elevated', 'var(--amber)'];
   return ['Normal', 'var(--accent)'];
 }
+// ---- Gauge: one arc spaced by the numbers themselves (systolic 90→190), diastolic mapped onto the same
+// scale (80↔130, 90↔140, 120↔180). Whichever number is worse places the marker. Same maths in the widget.
+const GAUGE_SEGS = [[0, .3, '#3DDC97'], [.3, .4, '#F2A600'], [.4, .5, '#F47230'], [.5, .9, '#EC4647'], [.9, 1, '#8E1B1F']];
+function bpEq(s, d) {
+  const de = d < 80 ? Math.min(119, 90 + (d - 50)) : d < 90 ? 130 + (d - 80) : 140 + (d - 90) * 4 / 3;
+  return { e: Math.max(s, de), by: de > s ? 'diastolic' : s > de ? 'systolic' : 'both' };
+}
+const gaugeFrac = (s, d) => Math.max(0, Math.min(1, (bpEq(s, d).e - 90) / 100));
+function bpDriver(s, d) {
+  const c = bpCat(s, d)[0];
+  if (c === 'Normal') return 'Normal';
+  const sc = bpCat(s, 0)[0], dc = bpCat(0, d)[0];
+  return `${c === 'Severe' ? 'Crisis range' : c} · ${sc === c && dc === c ? 'both numbers' : dc === c ? 'diastolic' : 'systolic'}`;
+}
+function bpGauge(main, est, W = 300) {
+  const H = W * 0.56, cx = W / 2, cy = H - 10, r = W * 0.4, sw = W * 0.038;
+  const pt = (f) => [cx + r * Math.cos(Math.PI * (1 + f)), cy + r * Math.sin(Math.PI * (1 + f))];
+  const arc = ([a, b, col]) => { const [x0, y0] = pt(a), [x1, y1] = pt(b); return `<path d="M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${sw}"/>`; };
+  const dot = (v, big) => { if (!v) return ''; const [x, y] = pt(gaugeFrac(v.s, v.d)); return big ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${sw * .85}" fill="#fff" stroke="var(--card)" stroke-width="3"/>` : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${sw * .55}" fill="var(--card)" stroke="#fff" stroke-width="2"/>`; };
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;max-width:${W}px;margin:0 auto" role="img" aria-label="Blood pressure gauge from normal to crisis">${GAUGE_SEGS.map(arc).join('')}${dot(est, false)}${dot(main, true)}
+    <text x="${(cx - r).toFixed(0)}" y="${H}" text-anchor="middle" font-size="10" fill="#8A949E">Normal</text><text x="${(cx + r).toFixed(0)}" y="${H}" text-anchor="middle" font-size="10" fill="#8A949E">Crisis</text></svg>`;
+}
+// The last 7 days, each day's average of every reading (null when nothing was logged).
+function bpWeek(today = todayStr()) {
+  const bp = bpEntries();
+  return Array.from({ length: 7 }, (_, i) => {
+    const day = addDays(today, i - 6), xs = bp.filter((e) => entryDay(e) === day);
+    const label = i === 6 ? 'Today' : new Date(day + 'T12:00').toLocaleDateString([], { weekday: 'short' });
+    return xs.length ? { d: label, s: Math.round(mean(xs.map((e) => +e.systolic))), di: Math.round(mean(xs.map((e) => +e.diastolic))), n: xs.length } : { d: label, s: null, di: null, n: 0 };
+  });
+}
 // Each reading as a bar from diastolic (bottom) to systolic (top), filled with its AHA category colour and labelled
 // at both ends. The latest reading is bright; earlier ones are dimmed. Dashed lines mark the 130/80 goal.
 const CAT_FILL = { Normal: '#3DDC97', Elevated: '#F2A600', 'Stage 1': '#F47230', 'Stage 2': '#EC4647', Severe: '#EC4647' };
@@ -325,7 +356,9 @@ function viewBP() {
   const g = metricsFor(t), gm = g?.source === 'garmin' ? g : null, hb = gm ? baseline('hrv_ms', t, 30, 'garmin') : { m: null };
   const cell = (k, v, sub) => `<div><div class="small muted">${k}</div><div class="num" style="font-size:17px;margin-top:4px">${v}</div><div class="small muted">${sub}</div></div>`;
   const avg = (a, label) => `<div><div class="big" style="font-size:26px">${a ? `${Math.round(a.s)}/${Math.round(a.d)}` : '—'}</div><div class="small muted">${label}${a ? ` · ${a.n} readings` : ''}</div></div>`;
-  const cat = last ? bpCat(+last.systolic, +last.diastolic) : null;
+  const estS = (() => { try { return ctx.estimateNow?.() || null; } catch { return null; } })();
+  const est = estS ? (([s, d]) => ({ s: +s, d: +d }))(estS.value.split('/')) : null;
+  const hero = a7 ? { label: '7-day morning average', s: Math.round(a7.s), d: Math.round(a7.d), n: a7.n } : last ? { label: 'Latest reading', s: +last.systolic, d: +last.diastolic } : null;
   return `
   <div class="topbar home">
     <button class="small muted sync" data-sync="2" aria-label="Sync with Garmin now"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>${syncLabel() || 'Sync'}</span></button>
@@ -335,17 +368,25 @@ function viewBP() {
   ${syncNote()}
   ${crisis ? `<div class="card" style="border:1px solid #E5484D"><div class="h2" style="color:#FF8A8D">Reading at or above 180/120</div><div class="soft small">Re-check after 5 minutes seated. If it stays there, or you have chest pain, shortness of breath, or vision or speech changes, call 911. Otherwise contact your doctor today.</div></div>` : ''}
   <div class="card">
-    <div class="row eyebrow"><span>Latest reading</span>${last ? `<span>${esc(new Date(last.logged_at).toLocaleDateString([], { month: 'short', day: 'numeric' }))} · ${esc(timeOf(last.logged_at))}</span>` : ''}</div>
-    <div class="row" style="margin-top:6px;align-items:center">
-      <div><div class="big" style="font-size:44px">${last ? `${last.systolic}/${last.diastolic}` : '—'}</div>
-        <div class="small muted">${last?.pulse ? `pulse ${last.pulse} · ` : ''}${cat ? `<span style="color:${cat[1]}">${cat[0]}</span>` : 'No readings yet'}</div></div>
-      <button class="btn primary" data-open="bp" style="height:44px;padding:0 16px">Log reading</button>
+    <div class="row eyebrow"><span>${hero ? hero.label : 'Blood pressure'}</span><span>${a30 && a7 && a30.n > a7.n ? `30-day ${Math.round(a30.s)}/${Math.round(a30.d)}` : ''}</span></div>
+    <div style="position:relative;margin-top:4px">
+      ${bpGauge(hero, est)}
+      <div style="position:absolute;left:0;right:0;bottom:16%;text-align:center">
+        <div class="big" style="font-size:40px;line-height:1.1">${hero ? `${hero.s}/${hero.d}` : '—'}</div>
+        <div class="small" style="color:${hero ? CAT_FILL[bpCat(hero.s, hero.d)[0]] : 'var(--muted)'}">${hero ? esc(bpDriver(hero.s, hero.d)) : 'Log a reading to start'}</div>
+        ${hero?.n ? `<div class="small muted">${hero.n} reading${hero.n === 1 ? '' : 's'}</div>` : ''}
+      </div>
     </div>
+    <div class="grid2" style="margin-top:10px">
+      <div class="tile"><div class="small muted"><span class="hollow"></span>Estimate now${estS ? ` ${esc(estS.sub.split(' · ')[0])}` : ''}</div><div class="num" style="font-size:18px">${est ? `${est.s}/${est.d}` : '—'}</div></div>
+      <div class="tile"><div class="small muted">Latest cuff${last ? ` · ${esc(timeOf(last.logged_at))}` : ''}</div><div class="num" style="font-size:18px">${last ? `${last.systolic}/${last.diastolic}` : '—'}</div></div>
+    </div>
+    <div class="week">${bpWeek().map((w) => `<div><div class="small ${w.d === 'Today' ? '' : 'muted'}">${esc(w.d)}</div><div class="wd" style="${w.s ? `background:${CAT_FILL[bpCat(w.s, w.di)[0]]}` : 'border:1.5px dashed #3A424B'}"></div><div class="num" style="font-size:11px;line-height:1.25">${w.s ? `${w.s}<br>${w.di}` : '&nbsp;'}</div></div>`).join('')}</div>
+    <button class="btn primary block" data-open="bp" style="margin-top:12px">Log reading</button>
   </div>
   <div class="card">
-    <div class="eyebrow">Morning average</div>
-    <div class="grid2" style="margin-top:8px">${avg(a7, '7 days')}${avg(a30, '30 days')}</div>
-    <div style="margin-top:12px">${bpBars(bp.slice(-12))}</div>
+    <div class="eyebrow">Recent readings</div>
+    <div style="margin-top:8px">${bpBars(bp.slice(-12))}</div>
     <div class="small muted">Last ${Math.min(12, bp.length)} readings: each bar runs from diastolic (bottom) to systolic (top). Colour = AHA category (<span style="color:#3DDC97">normal</span>, <span style="color:#F2A600">elevated</span>, <span style="color:#F47230">stage 1</span>, <span style="color:#EC4647">stage 2</span>); dashed lines = 130/80 goal. Your doctor judges averages, not one reading.</div>
   </div>
   <div class="card">
@@ -731,6 +772,7 @@ function pushWidget() {
         latest: bp ? { value: `${bp.systolic}/${bp.diastolic}`, sub: `${short(bp.logged_at)} · ${timeOf(bp.logged_at)}${bp.pulse ? ` · pulse ${bp.pulse}` : ''}`, cat: c[0], color: tone[c[0]] } : null,
         avg7: am(7), avg30: am(30), estimate: (() => { try { return ctx.estimateNow?.() || null; } catch { return null; } })(),
         series: all.slice(-14).map((e) => [+e.systolic, +e.diastolic]),
+        week: bpWeek(d).map((w) => ({ d: w.d, s: w.s, di: w.di })),
       };
     })(),
     night: [
@@ -823,7 +865,7 @@ document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'whoop-file' || !ev.target.files.length) return;
   const st = $('#import-status');
   try {
-    const { importWhoop } = await import('./importer.js?v=40');
+    const { importWhoop } = await import('./importer.js?v=41');
     const r = await importWhoop(sb, ev.target.files, (m) => { st.textContent = m; });
     st.textContent = `Imported ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers. Loading…`;
     await loadAll(); st.textContent = `Done: ${r.daily} nights, ${r.workouts} workouts, ${r.habits} journal answers.`;
