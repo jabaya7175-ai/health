@@ -211,28 +211,18 @@ Deno.serve(async (req) => {
   }).filter(Boolean);
   for (const a of acts) { const st = localTs(a.startTimeLocal); if (st) raw.push({ kind: "activity", date: st.slice(0, 10) + "", payload: a }); }
 
-  // 6. blood pressure readings logged in Garmin Connect -> entries (kind bp, source garmin; ext_id stops duplicates)
-  const bpRows: Record<string, unknown>[] = [];
-  const bpBody = await get("bp", `/bloodpressure-service/bloodpressure/range/${start}/${end}?includeAll=true`) as { measurementSummaries?: { measurements?: Record<string, unknown>[] }[] } | null;
-  for (const sum of bpBody?.measurementSummaries ?? []) for (const m of sum.measurements ?? []) {
-    const sys = Number(m.systolic), dia = Number(m.diastolic), gmt = String(m.measurementTimestampGMT ?? "");
-    if (!sys || !dia || !gmt) continue;
-    bpRows.push({ kind: "bp", item: "Blood pressure", systolic: sys, diastolic: dia, pulse: Number(m.pulse) || null, notes: typeof m.notes === "string" ? m.notes : "",
-      amount: 1, logged_at: new Date(gmt.endsWith("Z") ? gmt : gmt + "Z").toISOString(), source: "garmin", ext_id: "garmin-bp-" + gmt });
-  }
-  if (bpBody && !bpRows.length) report.bp += ` (no readings; keys: ${Object.keys(bpBody).slice(0, 8).join(",")})`;
+  // Blood pressure is not part of Garmin's Personal API (the request returns 404), so BP is logged in the app.
 
-  // 7. save (RLS: rows land under the signed-in owner)
+  // 6. save (RLS: rows land under the signed-in owner)
   if (report.daily?.startsWith("HTTP 5") && !Object.keys(day).length) errs0.push("Garmin also refused the data requests from the sync server (" + report.daily + ").");
   const rows = Object.values(day).filter((x) => Object.entries(x).some(([k, v]) => k !== "date" && k !== "source" && v != null));
   const errs: string[] = [...errs0];
   if (rows.length) { const { error } = await sb.from("daily_metrics").upsert(rows, { onConflict: "owner,date,source" }); if (error) errs.push("daily_metrics: " + error.message); }
   if (workouts.length) { const { error } = await sb.from("workouts").upsert(workouts, { onConflict: "owner,source,started_at" }); if (error) errs.push("workouts: " + error.message); }
-  if (bpRows.length) { const { error } = await sb.from("entries").upsert(bpRows, { onConflict: "owner,ext_id" }); if (error) errs.push("blood pressure: " + error.message); }
   // raw: one row per kind+date (last wins)
   const rawMap = new Map(raw.map((r) => [r.kind + r.date, r]));
   if (rawMap.size) { const { error } = await sb.from("garmin_raw").upsert([...rawMap.values()].map((r) => ({ ...r, fetched_at: new Date().toISOString() })), { onConflict: "owner,kind,date" }); if (error) errs.push("garmin_raw: " + error.message); }
   await sb.from("settings").update({ last_garmin_sync: new Date().toISOString() }).eq("owner", u.user.id);
 
-  return json({ range: [start, end], days: rows.length, workouts: workouts.length, bp: bpRows.length, endpoints: report, errors: errs });
+  return json({ range: [start, end], days: rows.length, workouts: workouts.length, endpoints: report, errors: errs });
 });
